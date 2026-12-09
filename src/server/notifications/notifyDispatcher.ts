@@ -1,8 +1,8 @@
 /**
  * Notify dispatcher: turn diff-engine matches into actual alerts. Handles dedup
  * (one alert per watch+site+date via the unique alerts_sent.dedupKey), message
- * formatting with the all-important deep link, channel fan-out (SMS now; email
- * in Phase 3), and recording every send. Never throws into the scheduler loop.
+ * formatting with the all-important deep link, channel fan-out (SMS, email,
+ * Pushover), and recording every send. Never throws into the scheduler loop.
  */
 import { randomUUID } from 'node:crypto'
 
@@ -17,6 +17,7 @@ import type { WatchMatch } from '../availability/diffEngine.js'
 import { sendSms, twilioConfigured, type SendSmsDeps } from './twilioSmsSender.js'
 import { emailConfigured, sendEmail, type SendEmailDeps } from './emailSender.js'
 import { pushoverConfigured, sendPushover, type SendPushoverDeps } from './pushoverSender.js'
+import { redactContactInfo } from './redactContact.js'
 
 /** Global kill-switch: set WATCH_SMS_ENABLED=false to stop all SMS sends. */
 function smsSendingEnabled(): boolean {
@@ -27,7 +28,10 @@ export interface DispatchResult {
   sent: number
   skipped: number
   failed: number
-  /** One `channel: error` entry per failed send, so a caller can log WHY (e.g. a timeout). */
+  /**
+   * One `channel: error` entry per failed send, so a caller can log WHY (e.g. a timeout). The
+   * provider's HTTP status and error code are kept; phone numbers and emails are redacted.
+   */
   errors: string[]
 }
 
@@ -92,9 +96,20 @@ export function formatBatchMessage(
   return { body, deepLink: link }
 }
 
-function recordFailure(result: DispatchResult, channel: string, error: string | undefined): void {
+function recordFailure(
+  result: DispatchResult,
+  channel: string,
+  failure: { error?: string; status?: number; errorCode?: number | null },
+): void {
   result.failed += 1
-  result.errors.push(`${channel}: ${error ?? 'unknown error'}`)
+  const error = failure.error ?? 'unknown error'
+  const tags = [
+    // A sender with no provider message already says `HTTP <status>`; don't repeat it.
+    failure.status !== undefined && error !== `HTTP ${failure.status}` ? `HTTP ${failure.status}` : '',
+    failure.errorCode != null ? `code ${failure.errorCode}` : '',
+  ].filter(Boolean)
+  const label = tags.length ? `${channel} (${tags.join(', ')})` : channel
+  result.errors.push(`${label}: ${redactContactInfo(error)}`)
 }
 
 export async function dispatchMatches(
@@ -143,14 +158,14 @@ export async function dispatchMatches(
     const res = await sendSms(owner.phone as string, body, deps.smsDeps)
     firedChannels.push('sms')
     if (res.ok) result.sent += 1
-    else recordFailure(result, 'sms', res.error)
+    else recordFailure(result, 'sms', res)
   }
   if (canEmail) {
     const subject = `🏕 Cancellation alert: ${watch.campgroundName}`
     const res = await sendEmail(owner.email as string, subject, body, deps.emailDeps)
     firedChannels.push('email')
     if (res.ok) result.sent += 1
-    else recordFailure(result, 'email', res.error)
+    else recordFailure(result, 'email', res)
   }
   if (canPush) {
     const res = await sendPushover(
@@ -160,7 +175,7 @@ export async function dispatchMatches(
     )
     firedChannels.push('push')
     if (res.ok) result.sent += 1
-    else recordFailure(result, 'push', res.error)
+    else recordFailure(result, 'push', res)
   }
   if (firedChannels.length === 0) result.skipped += fresh.length
 

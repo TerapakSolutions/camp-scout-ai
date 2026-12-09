@@ -5,7 +5,11 @@
  */
 export const DEFAULT_NOTIFY_TIMEOUT_MS = 10_000
 
-/** Signal for one provider request; the timeout also covers reading the response body. */
+/**
+ * Signal for one provider request. It bounds the request; a body read that times out after a 2xx
+ * is swallowed by each sender's `res.json().catch(...)` and still returns ok (the provider accepted
+ * the send), so don't count on it to fail a slow body.
+ */
 export function notifySignal(timeoutMs: number | undefined): AbortSignal {
   return AbortSignal.timeout(timeoutMs ?? DEFAULT_NOTIFY_TIMEOUT_MS)
 }
