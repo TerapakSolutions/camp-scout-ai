@@ -5,11 +5,14 @@
  * own account email with no domain setup (fine for personal use). Degrades
  * gracefully: no key -> inert.
  */
+import { notifyErrorMessage, notifySignal } from './sendTimeout.js'
 
 export interface SendEmailDeps {
   fetchImpl?: typeof fetch
   apiKey?: string
   from?: string
+  /** Bound on the provider request, ms (default DEFAULT_NOTIFY_TIMEOUT_MS). */
+  timeoutMs?: number
 }
 
 export interface SendEmailResult {
@@ -47,6 +50,7 @@ export async function sendEmail(
         Accept: 'application/json',
       },
       body: JSON.stringify({ from, to, subject, text }),
+      signal: notifySignal(deps.timeoutMs),
     })
     const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string }
     if (!res.ok) {
@@ -54,6 +58,6 @@ export async function sendEmail(
     }
     return { ok: true, status: res.status, id: data.id }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: notifyErrorMessage(err, 'Email', deps.timeoutMs) }
   }
 }

@@ -7,11 +7,14 @@
  * NOTE: currently a single recipient (the configured user key). Fine for a
  * single-user deployment; per-user keys would move USER_KEY into user_settings.
  */
+import { notifyErrorMessage, notifySignal } from './sendTimeout.js'
 
 export interface SendPushoverDeps {
   fetchImpl?: typeof fetch
   appToken?: string
   userKey?: string
+  /** Bound on the provider request, ms (default DEFAULT_NOTIFY_TIMEOUT_MS). */
+  timeoutMs?: number
 }
 
 export interface SendPushoverResult {
@@ -48,6 +51,7 @@ export async function sendPushover(
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body: form.toString(),
+      signal: notifySignal(deps.timeoutMs),
     })
     const data = (await res.json().catch(() => ({}))) as { status?: number; errors?: string[] }
     if (!res.ok || data.status !== 1) {
@@ -55,6 +59,6 @@ export async function sendPushover(
     }
     return { ok: true, status: res.status }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: notifyErrorMessage(err, 'Pushover', deps.timeoutMs) }
   }
 }
