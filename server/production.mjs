@@ -8,14 +8,25 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createAskRouteMiddleware } from '../src/server/api/askRoute.js'
-import { handleAuthRoutes } from '../src/server/auth/authRoutes.js'
-import { handleCampgroundMediaRoutes } from '../src/server/campgrounds/campgroundMediaRoute.js'
-import { handleSmsStatusRoute } from '../src/server/notifications/smsStatusRoute.js'
-import { handleWatchRoutes } from '../src/server/api/watchRoute.js'
-import { startWatchScheduler } from '../src/server/availability/scheduler.js'
-import { getDb } from '../src/server/db/index.js'
-import { setSecurityHeaders } from '../src/server/securityHeaders.js'
+import { createRequire } from 'node:module'
+
+// Load the server modules with require(), NOT import. package.json has no "type", so tsx compiles
+// src/server/**/*.ts as CommonJS. On Node 20 (the Docker runtime), an ESM `import` of those files
+// and their own require() of each other gave TWO instances of shared modules (db/index.ts,
+// scheduler.ts all loaded twice: two DB handles, two module states). Requiring them keeps the whole
+// server graph in one CJS module cache. Adding "type": "module" instead would turn every
+// module.exports config (babel, jest, eslint, postcss, tailwind, cypress) and the .test.js files
+// into ESM. The paths name the .ts files on purpose: in the runtime image, require('...js') from
+// this .mjs file failed with MODULE_NOT_FOUND (tsx did not map it to .ts there; local docker run).
+const require = createRequire(import.meta.url)
+const { createAskRouteMiddleware } = require('../src/server/api/askRoute.ts')
+const { handleAuthRoutes } = require('../src/server/auth/authRoutes.ts')
+const { handleCampgroundMediaRoutes } = require('../src/server/campgrounds/campgroundMediaRoute.ts')
+const { handleSmsStatusRoute } = require('../src/server/notifications/smsStatusRoute.ts')
+const { handleWatchRoutes } = require('../src/server/api/watchRoute.ts')
+const { startWatchScheduler } = require('../src/server/availability/scheduler.ts')
+const { getDb } = require('../src/server/db/index.ts')
+const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const STATIC_ROOT = join(__dirname, '../dist')

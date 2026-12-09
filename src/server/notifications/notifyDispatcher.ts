@@ -27,6 +27,8 @@ export interface DispatchResult {
   sent: number
   skipped: number
   failed: number
+  /** One `channel: error` entry per failed send, so a caller can log WHY (e.g. a timeout). */
+  errors: string[]
 }
 
 export interface DispatchDeps {
@@ -90,13 +92,18 @@ export function formatBatchMessage(
   return { body, deepLink: link }
 }
 
+function recordFailure(result: DispatchResult, channel: string, error: string | undefined): void {
+  result.failed += 1
+  result.errors.push(`${channel}: ${error ?? 'unknown error'}`)
+}
+
 export async function dispatchMatches(
   db: Db,
   watch: WatchRow,
   matches: WatchMatch[],
   deps: DispatchDeps = {},
 ): Promise<DispatchResult> {
-  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0 }
+  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, errors: [] }
   if (matches.length === 0) return result
 
   // Notify the watch's OWNER (per-user settings). Phase 2 will additionally gate
@@ -136,14 +143,14 @@ export async function dispatchMatches(
     const res = await sendSms(owner.phone as string, body, deps.smsDeps)
     firedChannels.push('sms')
     if (res.ok) result.sent += 1
-    else result.failed += 1
+    else recordFailure(result, 'sms', res.error)
   }
   if (canEmail) {
     const subject = `🏕 Cancellation alert: ${watch.campgroundName}`
     const res = await sendEmail(owner.email as string, subject, body, deps.emailDeps)
     firedChannels.push('email')
     if (res.ok) result.sent += 1
-    else result.failed += 1
+    else recordFailure(result, 'email', res.error)
   }
   if (canPush) {
     const res = await sendPushover(
@@ -153,7 +160,7 @@ export async function dispatchMatches(
     )
     firedChannels.push('push')
     if (res.ok) result.sent += 1
-    else result.failed += 1
+    else recordFailure(result, 'push', res.error)
   }
   if (firedChannels.length === 0) result.skipped += fresh.length
 

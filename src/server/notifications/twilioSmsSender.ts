@@ -3,6 +3,7 @@
  * need exactly one endpoint). Credentials come from env secrets set on the Fly
  * `campscout` app: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER.
  */
+import { notifyErrorMessage, notifySignal } from './sendTimeout.js'
 
 export interface SendSmsResult {
   ok: boolean
@@ -21,6 +22,8 @@ export interface SendSmsDeps {
   fromNumber?: string
   /** A2P: send via a Messaging Service (carries the approved campaign). Preferred over fromNumber. */
   messagingServiceSid?: string
+  /** Bound on the provider request, ms (default DEFAULT_NOTIFY_TIMEOUT_MS). */
+  timeoutMs?: number
 }
 
 export function twilioConfigured(deps: SendSmsDeps = {}): boolean {
@@ -74,6 +77,7 @@ export async function listRecentMessages(
   try {
     const res = await fetchImpl(url, {
       headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
+      signal: notifySignal(deps.timeoutMs),
     })
     const data = (await res.json().catch(() => ({}))) as {
       messages?: Array<{
@@ -97,7 +101,7 @@ export async function listRecentMessages(
     }))
     return { ok: true, messages }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err), messages: [] }
+    return { ok: false, error: notifyErrorMessage(err, 'Twilio', deps.timeoutMs), messages: [] }
   }
 }
 
@@ -134,6 +138,7 @@ export async function sendSms(
         Accept: 'application/json',
       },
       body: form.toString(),
+      signal: notifySignal(deps.timeoutMs),
     })
     const data = (await res.json().catch(() => ({}))) as {
       sid?: string
@@ -152,6 +157,6 @@ export async function sendSms(
       errorCode: data.error_code ?? null,
     }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: notifyErrorMessage(err, 'Twilio', deps.timeoutMs) }
   }
 }

@@ -238,6 +238,9 @@ export async function runOneTick(
         const disp = await dispatchMatches(db, w, matches, options.dispatchDeps)
         summary.alertsSent += disp.sent
         if (disp.sent > 0) log('watch_alerts_sent', { watchId: w.id, count: disp.sent })
+        if (disp.failed > 0) {
+          log('watch_alerts_failed', { watchId: w.id, failed: disp.failed, errors: disp.errors })
+        }
       } else if (matches.length > 0) {
         log('watch_sms_cap_reached', { watchId: w.id, cap: maxSmsPerTick })
       }
@@ -272,6 +275,7 @@ export interface WatcherRuntimeStatus {
 // (loaded as CJS — package.json has no "type") each get their OWN instance of this module, so a
 // module-level variable set by the scheduler's caller was invisible to /health/ready, which read
 // `not_started` while the watcher ran (observed 2026-10-30). Symbol.for is process-wide.
+// production.mjs now require()s the server graph, so there is one instance; this stays as a guard.
 const STATUS_KEY = Symbol.for('campscout.watcherStatus')
 type StatusHolder = { [STATUS_KEY]?: WatcherRuntimeStatus | null }
 const holder = globalThis as unknown as StatusHolder
