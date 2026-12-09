@@ -145,9 +145,16 @@ export async function sendSms(
       message?: string
       status?: string
       error_code?: number | null
+      /** Twilio's error code on a failed request (e.g. 21211 invalid 'To'). */
+      code?: number
     }
     if (!res.ok) {
-      return { ok: false, status: res.status, error: data.message || `HTTP ${res.status}` }
+      return {
+        ok: false,
+        status: res.status,
+        error: data.message || `HTTP ${res.status}`,
+        errorCode: data.code ?? null,
+      }
     }
     return {
       ok: true,
