@@ -24,7 +24,9 @@ import {
   sendJsonResponse,
 } from './askRoute.js'
 import { AI_MAINTENANCE_MODE_ENV } from '../ai/aiConfig.js'
-import { resetAiUsageStore } from '../ai/aiUsageStore.js'
+import { getUsageSummary, resetAiUsageStore } from '../ai/aiUsageStore.js'
+import { checkAiBudgetExceeded } from '../ai/aiBudget.js'
+import { getBudgetUsage } from '../db/budgetRepository.js'
 import { resetAuditLog } from '../ai/aiAuditLog.js'
 import { resetAiOperationsState } from '../ai/aiOperations.js'
 import {
@@ -287,6 +289,133 @@ describe('createAskRouteMiddleware', () => {
     expect(state.statusCode).toBe(503)
     const payload = JSON.parse(state.body ?? '{}')
     expect(payload.error).toContain('maintenance')
+  })
+})
+
+describe('AI budget: only requests that reach a handler count', () => {
+  const prevEnv = {}
+  const ENV_NAMES = ['AI_DAILY_REQUEST_LIMIT', 'API_RATE_LIMIT_ASK_PER_MINUTE', 'SESSION_SECRET', 'ALLOWED_EMAILS', MAINTAINER_EMAILS_ENV]
+  const NO_TOKEN = {}
+  const TOKEN_HEADER = { authorization: 'Bearer test-api-token' }
+  const question = { question: 'What are the bear food storage rules?', campgroundId: 'yosemite-upper-pines' }
+
+  beforeEach(() => {
+    for (const name of ENV_NAMES) prevEnv[name] = process.env[name]
+    resetRateLimitState()
+    resetAiUsageStore()
+    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAiOperationsState()
+    delete process.env[AI_MAINTENANCE_MODE_ENV]
+    delete process.env.ALLOWED_EMAILS
+    process.env[CAMP_SCOUT_API_TOKEN_ENV] = 'test-api-token'
+    process.env.SESSION_SECRET = 'test-session-secret-at-least-16'
+    process.env[MAINTAINER_EMAILS_ENV] = 'owner@example.com'
+  })
+
+  afterEach(() => {
+    delete process.env[AI_MAINTENANCE_MODE_ENV]
+    for (const name of ENV_NAMES) {
+      if (prevEnv[name] === undefined) delete process.env[name]
+      else process.env[name] = prevEnv[name]
+    }
+  })
+
+  async function send(requestOptions) {
+    const middleware = createAskRouteMiddleware({ answerProvider: fakeAnswerProvider })
+    const { res, state } = createMockResponse()
+    await middleware(createMockRequest(requestOptions), res, jest.fn())
+    return state
+  }
+
+  const budgetedRequests = () => getBudgetUsage().daily.requests
+
+  it('counts an answered request', async () => {
+    const state = await send({ body: question })
+
+    expect(state.statusCode).toBe(200)
+    expect(budgetedRequests()).toBe(1)
+    expect(getBudgetUsage().hourly.requests).toBe(1)
+  })
+
+  it('does not count /api/ask or /api/summary refused for a missing token', async () => {
+    expect((await send({ body: question, headers: NO_TOKEN })).statusCode).toBe(401)
+    expect((await send({ url: SUMMARY_ROUTE_PATH, body: question, headers: NO_TOKEN })).statusCode).toBe(401)
+
+    expect(budgetedRequests()).toBe(0)
+  })
+
+  it.each([AI_DASHBOARD_ROUTE_PATH, AI_AUDIT_ROUTE_PATH, AI_RECONCILIATION_ROUTE_PATH])(
+    'does not count a refused %s request',
+    async (url) => {
+      const outsider = signSession({ uid: 'u2', email: 'camper@example.com', name: 'Camper', picture: null })
+
+      expect((await send({ method: 'GET', url, headers: NO_TOKEN })).statusCode).toBe(401)
+      expect(
+        (await send({ method: 'GET', url, headers: { ...TOKEN_HEADER, cookie: `${SESSION_COOKIE}=${outsider}` } })).statusCode,
+      ).toBe(403)
+
+      expect(budgetedRequests()).toBe(0)
+    },
+  )
+
+  it('does not count a rate-limited request', async () => {
+    process.env.API_RATE_LIMIT_ASK_PER_MINUTE = '1'
+
+    expect((await send({ body: question })).statusCode).toBe(200)
+    expect((await send({ body: question })).statusCode).toBe(429)
+    expect((await send({ body: question })).statusCode).toBe(429)
+
+    expect(budgetedRequests()).toBe(1)
+  })
+
+  it('does not count a request refused for maintenance mode', async () => {
+    process.env[AI_MAINTENANCE_MODE_ENV] = 'true'
+
+    expect((await send({ body: question })).statusCode).toBe(503)
+
+    expect(budgetedRequests()).toBe(0)
+  })
+
+  it('does not count a request whose body is not valid JSON', async () => {
+    const middleware = createAskRouteMiddleware({ answerProvider: fakeAnswerProvider })
+    const req = new EventEmitter()
+    req.method = 'POST'
+    req.url = ASK_ROUTE_PATH
+    req.headers = TOKEN_HEADER
+    req.socket = { remoteAddress: '127.0.0.1' }
+    queueMicrotask(() => {
+      req.emit('data', Buffer.from('{not json', 'utf8'))
+      req.emit('end')
+    })
+    const { res, state } = createMockResponse()
+
+    await middleware(req, res, jest.fn())
+
+    expect(state.statusCode).toBe(400)
+    expect(budgetedRequests()).toBe(0)
+  })
+
+  it('refused requests cannot use up a request limit', async () => {
+    process.env.AI_DAILY_REQUEST_LIMIT = '3'
+
+    for (let i = 0; i < 10; i += 1) {
+      await send({ body: question, headers: NO_TOKEN })
+      await send({ method: 'GET', url: AI_AUDIT_ROUTE_PATH, headers: NO_TOKEN })
+    }
+
+    expect(checkAiBudgetExceeded().exceeded).toBe(false)
+
+    for (let i = 0; i < 3; i += 1) await send({ body: question })
+    expect(checkAiBudgetExceeded().exceeded).toBe(true)
+  })
+
+  it('still shows refused requests on the dashboard counters', async () => {
+    await send({ body: question, headers: NO_TOKEN })
+    await send({ method: 'GET', url: AI_AUDIT_ROUTE_PATH, headers: NO_TOKEN })
+
+    const summary = getUsageSummary()
+    expect(summary.totalRequests).toBe(2)
+    expect(summary.failedRequests).toBe(2)
   })
 })
 

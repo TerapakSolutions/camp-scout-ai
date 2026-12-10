@@ -263,6 +263,7 @@ function handleOpsRoutes(req: IncomingMessage, res: ServerResponse, correlationI
       authenticatedUser: resolveAuthenticatedUser(req),
       responseStatus: failure.statusCode,
       persistAudit: false,
+      countsTowardBudget: false,
     })
     return true
   }
@@ -411,6 +412,7 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
           clientIp,
           authenticatedUser: resolveAuthenticatedUser(req),
           responseStatus: failure.statusCode,
+          countsTowardBudget: false,
         })
         return
       }
@@ -427,6 +429,7 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
           clientIp,
           authenticatedUser: resolveAuthenticatedUser(req),
           responseStatus: rateLimitFailure.statusCode,
+          countsTowardBudget: false,
         })
         return
       }
@@ -457,6 +460,7 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
         clientIp,
         authenticatedUser: resolveAuthenticatedUser(req),
         responseStatus: accessCheck.statusCode,
+        countsTowardBudget: false,
       })
       return
     }
@@ -506,6 +510,7 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
           clientIp,
           authenticatedUser: resolveAuthenticatedUser(req),
           responseStatus: 413,
+          countsTowardBudget: false,
         })
         return
       }
@@ -520,6 +525,7 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
           clientIp,
           authenticatedUser: resolveAuthenticatedUser(req),
           responseStatus: 400,
+          countsTowardBudget: false,
         })
         return
       }
