@@ -26,6 +26,10 @@ import { estimateRequestCost } from './aiCostCalculator.js'
 const MAX_SLOWEST_REQUESTS = 20
 const MAX_IP_TRACKING = 100
 
+// Most client IPs counted at once. The table is keyed by an address the caller
+// controls, so without a bound it grows for the life of the process.
+export const MAX_TRACKED_IPS = 5_000
+
 // Bound the retained records so a long-lived machine can't OOM. Retention
 // covers today's UTC budget window (with margin); a hard ceiling guards
 // against a burst inside that window. Aggregate counters (totalRequests,
@@ -104,6 +108,22 @@ export function getHourKey(now = new Date()) {
 }
 
 /**
+ * Cuts the per-IP table to its busiest half. Dropping half at once means the
+ * sort runs once per MAX_TRACKED_IPS / 2 new addresses, not on every request.
+ * The busiest addresses (what the dashboard shows) keep their counts; an
+ * address that was dropped and comes back starts again from zero.
+ */
+function pruneIpCounts() {
+  const keep = [...ipCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, Math.floor(MAX_TRACKED_IPS / 2))
+  ipCounts.clear()
+  for (const [ip, count] of keep) {
+    ipCounts.set(ip, count)
+  }
+}
+
+/**
  * Records an AI request in the usage store.
  * @param {AiRequestRecord} record
  */
@@ -161,6 +181,9 @@ export function recordAiRequest(record) {
   }
 
   ipCounts.set(record.clientIp, (ipCounts.get(record.clientIp) ?? 0) + 1)
+  if (ipCounts.size > MAX_TRACKED_IPS) {
+    pruneIpCounts()
+  }
 
   slowestRequests = [...slowestRequests, record]
     .sort((a, b) => b.latencyMs - a.latencyMs)
@@ -382,6 +405,14 @@ export function buildRequestRecord(params) {
     cacheHit: params.cacheHit,
     countsTowardBudget: params.countsTowardBudget !== false,
   }
+}
+
+/**
+ * How many client IPs are being counted right now.
+ * @returns {number}
+ */
+export function getTrackedIpCount() {
+  return ipCounts.size
 }
 
 /**
