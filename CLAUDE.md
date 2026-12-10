@@ -60,6 +60,9 @@ Single npm package at the repo root (use npm, not pnpm: `package-lock.json` is t
   unset, and `src/server/auth/allowlist.ts` treats "no list" as "everyone"). Setting `ALLOWED_EMAILS`
   (comma-separated) makes the instance private again. With open access, AI spend is bounded only by
   the AI budget limits (README "AI Operations") — keep them set.
+- The ops routes (`/metrics`, `/api/ai/*`) show every user's AI questions and costs. They need the
+  API token AND a signed-in session whose email is in `MAINTAINER_EMAILS` (`validateOpsAccess` in
+  `src/server/api/askRoute.ts`). Unlike `ALLOWED_EMAILS`, "no list" means nobody.
 
 ## Lint vs typecheck
 `.eslintrc.js` has no TypeScript parser: it lints JS/JSX only. TS files are checked by `tsc`

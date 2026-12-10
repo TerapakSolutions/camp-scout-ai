@@ -40,7 +40,7 @@ fly secrets set AI_ENABLED=false
 
 ## Investigating Unexpected Spend
 
-1. Open `GET /api/ai/dashboard` (requires API token).
+1. Open `GET /api/ai/dashboard` (requires API token and a maintainer session).
 2. Review `spend.requestsToday`, `estimatedOpenAiCostUsd`, and `requestsByEndpoint`.
 3. Query recent audit entries: `GET /api/ai/audit?limit=100`.
 4. Check Fly logs for `[AI request]` and `[AI cost alert]` entries.
@@ -124,10 +124,13 @@ Each `[AI request]` log includes: timestamp, endpoint, requestId, correlationId,
 
 | Endpoint | Auth | Purpose |
 |----------|------|---------|
-| `GET /metrics` | None | Prometheus metrics |
-| `GET /api/ai/dashboard` | API token | Spend and monitoring dashboard |
-| `GET /api/ai/audit?limit=N` | API token | Recent audit log entries |
-| `GET /api/ai/reconciliation` | API token | Cost reconciliation report |
-| `GET /api/ai/reconciliation?format=csv` | API token | CSV export |
+| `GET /metrics` | API token + maintainer session | Prometheus metrics |
+| `GET /api/ai/dashboard` | API token + maintainer session | Spend and monitoring dashboard |
+| `GET /api/ai/audit?limit=N` | API token + maintainer session | Recent audit log entries |
+| `GET /api/ai/reconciliation` | API token + maintainer session | Cost reconciliation report |
+| `GET /api/ai/reconciliation?format=csv` | API token + maintainer session | CSV export |
+
+"Maintainer session" means the session cookie of a signed-in user whose email is in the
+`MAINTAINER_EMAILS` secret (comma-separated). With no list set, these routes return `403` to everyone.
 
 All AI endpoints return an `x-correlation-id` header and include `correlationId` in JSON responses.
