@@ -69,6 +69,11 @@ export GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... OAUTH_REDIRECT_URL=http://l
 npm run build:fly && npm start      # production server on :8080, serves dist/
 ```
 
+`npm start` runs `tsx server/production.mjs`, the same command as the Docker image, and needs
+Node 20 (what CI and the image use). On Node 23 or later, Node's built-in TypeScript handling takes
+over from `tsx` and the server stops at startup with `ERR_MODULE_NOT_FOUND`; there, run
+`NODE_OPTIONS=--no-experimental-strip-types npm start`.
+
 ### 3. What works without keys, and what needs them
 
 | Feature | Without any keys | To turn on for real |

@@ -11,7 +11,7 @@
     "generate:terapak-sitemap": "node scripts/generate-terapak-sitemap.mjs",
     "db:generate": "drizzle-kit generate",
     "preview": "vite preview",
-    "start": "node server/production.mjs",
+    "start": "tsx server/production.mjs",
     "lint": "eslint src --ext .js --ext .jsx",
     "lint:fix": "eslint src --ext .js --ext .jsx --fix",
     "typecheck": "tsc --noEmit",
