@@ -20,6 +20,7 @@ import { estimateRequestCost } from './aiCostCalculator.js'
  *   responseStatus: number,
  *   estimatedCostUsd: number,
  *   cacheHit?: boolean,
+ *   countsTowardBudget?: boolean,
  * }} AiRequestRecord */
 
 const MAX_SLOWEST_REQUESTS = 20
@@ -112,12 +113,17 @@ export function recordAiRequest(record) {
   // Durable budget accounting (best-effort — a DB hiccup must never break
   // request handling). The in-memory aggregates below power the dashboard;
   // the SQLite buckets survive restarts and drive the spend cap.
+  // A request refused before any handler ran (bad token, rate limit, ops
+  // refusal, maintenance, unreadable body) is not budget usage: counting it
+  // would let anyone, signed in or not, use up a request limit.
   try {
-    recordBudgetUsage({
-      inputTokens: record.promptTokenEstimate,
-      outputTokens: record.completionTokens,
-      costUsd: record.estimatedCostUsd,
-    })
+    if (record.countsTowardBudget !== false) {
+      recordBudgetUsage({
+        inputTokens: record.promptTokenEstimate,
+        outputTokens: record.completionTokens,
+        costUsd: record.estimatedCostUsd,
+      })
+    }
   } catch (error) {
     process.stderr.write(
       `[ai-budget] failed to persist usage: ${
@@ -347,6 +353,7 @@ export function getBudgetUsage(now = new Date()) {
  *   authenticatedUser?: string,
  *   responseStatus: number,
  *   cacheHit?: boolean,
+ *   countsTowardBudget?: boolean,
  * }} params
  * @returns {AiRequestRecord}
  */
@@ -373,6 +380,7 @@ export function buildRequestRecord(params) {
       ? estimateRequestCost(inputTokens, outputTokens, params.model, now)
       : 0,
     cacheHit: params.cacheHit,
+    countsTowardBudget: params.countsTowardBudget !== false,
   }
 }
 

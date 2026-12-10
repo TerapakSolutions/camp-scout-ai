@@ -126,6 +126,7 @@ export function checkAiEndpointAccess(params) {
  *   responseStatus: number,
  *   cacheHit?: boolean,
  *   persistAudit?: boolean,
+ *   countsTowardBudget?: boolean, // default true; pass false when the request was refused before a handler ran
  * }} params
  */
 export function finalizeAiRequest(params) {
