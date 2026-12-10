@@ -21,6 +21,7 @@ export const API_RATE_LIMIT_MESSAGE = 'Too many requests. Please try again later
 
 const DEFAULT_ASK_RATE_LIMIT = 20
 const DEFAULT_SUMMARY_RATE_LIMIT = 10
+const DEFAULT_AUTH_FAILURE_RATE_LIMIT = 10
 const RATE_LIMIT_WINDOW_MS = 60_000
 
 interface RateLimitBucket {
@@ -29,6 +30,21 @@ interface RateLimitBucket {
 }
 
 const rateLimitBuckets = new Map<string, RateLimitBucket>()
+
+/**
+ * Adds or replaces a bucket. The table is keyed by client IP, so it is bounded:
+ * at the maximum, expired buckets go first, and if every bucket is still live
+ * the table is cleared (per-IP limits mean little against that many IPs).
+ */
+function setRateLimitBucket(bucketKey: string, bucket: RateLimitBucket, now: number): void {
+  if (!rateLimitBuckets.has(bucketKey) && rateLimitBuckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+    for (const [key, existing] of rateLimitBuckets) {
+      if (now >= existing.resetAt) rateLimitBuckets.delete(key)
+    }
+    if (rateLimitBuckets.size >= MAX_RATE_LIMIT_BUCKETS) rateLimitBuckets.clear()
+  }
+  rateLimitBuckets.set(bucketKey, bucket)
+}
 
 export type ApiAccessFailure = {
   ok: false
@@ -153,10 +169,7 @@ export function checkRouteRateLimit(route: string, clientIp: string, now = Date.
   const bucket = rateLimitBuckets.get(bucketKey)
 
   if (!bucket || now >= bucket.resetAt) {
-    rateLimitBuckets.set(bucketKey, {
-      count: 1,
-      resetAt: now + RATE_LIMIT_WINDOW_MS,
-    })
+    setRateLimitBucket(bucketKey, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS }, now)
     return { ok: true }
   }
 
@@ -174,6 +187,35 @@ export function checkRouteRateLimit(route: string, clientIp: string, now = Date.
 
 export function resolveProtectedAnswerProvider(): AnswerProviderName {
   return resolveAnswerProviderName(undefined, { protectedAccess: true })
+}
+
+export const API_RATE_LIMIT_AUTH_FAILURES_ENV = 'API_RATE_LIMIT_AUTH_FAILURES_PER_MINUTE'
+export const MAX_RATE_LIMIT_BUCKETS = 10_000
+
+export function getRateLimitBucketCount(): number {
+  return rateLimitBuckets.size
+}
+
+function resolveAuthFailureLimit(): number {
+  return resolveRateLimit(API_RATE_LIMIT_AUTH_FAILURES_ENV, DEFAULT_AUTH_FAILURE_RATE_LIMIT)
+}
+
+/**
+ * Records one request refused for a missing or wrong API token and says whether
+ * this IP is now over the per-minute limit. It has its own bucket, so failures
+ * never use up the route limit of a caller on the same IP who has the token.
+ */
+export function registerAuthFailure(clientIp: string, now = Date.now()): { limited: boolean } {
+  const bucketKey = `auth-failure:${clientIp}`
+  const bucket = rateLimitBuckets.get(bucketKey)
+
+  if (!bucket || now >= bucket.resetAt) {
+    setRateLimitBucket(bucketKey, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS }, now)
+    return { limited: false }
+  }
+
+  bucket.count += 1
+  return { limited: bucket.count > resolveAuthFailureLimit() }
 }
 
 export function resetRateLimitState(): void {

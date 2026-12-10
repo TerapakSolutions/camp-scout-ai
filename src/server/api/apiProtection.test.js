@@ -5,7 +5,11 @@ import {
   API_RATE_LIMIT_MESSAGE,
   API_UNAUTHORIZED_MESSAGE,
   CAMP_SCOUT_API_TOKEN_ENV,
+  API_RATE_LIMIT_AUTH_FAILURES_ENV,
   checkRouteRateLimit,
+  getRateLimitBucketCount,
+  MAX_RATE_LIMIT_BUCKETS,
+  registerAuthFailure,
   extractRequestApiToken,
   isApiAccessConfigured,
   resetRateLimitState,
@@ -116,6 +120,60 @@ describe('apiProtection', () => {
       expect(limited.statusCode).toBe(429)
       expect(limited.body.error).toBe(API_RATE_LIMIT_MESSAGE)
     }
+  })
+
+  describe('registerAuthFailure', () => {
+    afterEach(() => {
+      delete process.env[API_RATE_LIMIT_AUTH_FAILURES_ENV]
+    })
+
+    it('allows 10 failures a minute per IP by default, then reports the limit', () => {
+      for (let i = 0; i < 10; i += 1) {
+        expect(registerAuthFailure('203.0.113.7', 1_000 + i)).toEqual({ limited: false })
+      }
+      expect(registerAuthFailure('203.0.113.7', 2_000)).toEqual({ limited: true })
+      expect(registerAuthFailure('203.0.113.7', 59_000)).toEqual({ limited: true })
+    })
+
+    it('starts again when the minute is over', () => {
+      for (let i = 0; i < 11; i += 1) registerAuthFailure('203.0.113.7', 1_000)
+      expect(registerAuthFailure('203.0.113.7', 1_000 + 60_000)).toEqual({ limited: false })
+    })
+
+    it('counts each IP on its own', () => {
+      for (let i = 0; i < 11; i += 1) registerAuthFailure('203.0.113.7', 1_000)
+      expect(registerAuthFailure('203.0.113.8', 1_000)).toEqual({ limited: false })
+    })
+
+    it('does not use up the route limit of a caller with a valid token on the same IP', () => {
+      process.env.API_RATE_LIMIT_ASK_PER_MINUTE = '2'
+      for (let i = 0; i < 30; i += 1) registerAuthFailure('203.0.113.7', 1_000)
+
+      expect(checkRouteRateLimit(ASK_ROUTE_PATH, '203.0.113.7', 1_000).ok).toBe(true)
+      expect(checkRouteRateLimit(ASK_ROUTE_PATH, '203.0.113.7', 1_001).ok).toBe(true)
+    })
+
+    it('reads the limit from the environment', () => {
+      process.env[API_RATE_LIMIT_AUTH_FAILURES_ENV] = '2'
+      expect(registerAuthFailure('203.0.113.7', 1_000).limited).toBe(false)
+      expect(registerAuthFailure('203.0.113.7', 1_000).limited).toBe(false)
+      expect(registerAuthFailure('203.0.113.7', 1_000).limited).toBe(true)
+    })
+  })
+
+  it('drops expired buckets so many one-off IPs cannot grow the table without bound', () => {
+    for (let i = 0; i < MAX_RATE_LIMIT_BUCKETS; i += 1) registerAuthFailure(`ip-${i}`, 1_000)
+    expect(getRateLimitBucketCount()).toBe(MAX_RATE_LIMIT_BUCKETS)
+
+    registerAuthFailure('one-more', 1_000 + 61_000)
+
+    expect(getRateLimitBucketCount()).toBe(1)
+  })
+
+  it('never holds more than the maximum number of buckets, even inside one minute', () => {
+    for (let i = 0; i < MAX_RATE_LIMIT_BUCKETS + 50; i += 1) registerAuthFailure(`ip-${i}`, 1_000)
+
+    expect(getRateLimitBucketCount()).toBeLessThanOrEqual(MAX_RATE_LIMIT_BUCKETS)
   })
 
   it('keeps OpenAI disabled until protected access is validated', () => {

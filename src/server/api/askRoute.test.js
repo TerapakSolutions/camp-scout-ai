@@ -4,6 +4,8 @@ import { EventEmitter } from 'events'
 import { fakeAnswerProvider } from '../openai/fakeAnswerProvider.js'
 import {
   API_ACCESS_NOT_CONFIGURED_MESSAGE,
+  API_RATE_LIMIT_AUTH_FAILURES_ENV,
+  API_RATE_LIMIT_MESSAGE,
   API_UNAUTHORIZED_MESSAGE,
   CAMP_SCOUT_API_TOKEN_ENV,
   resetRateLimitState,
@@ -27,7 +29,7 @@ import { AI_MAINTENANCE_MODE_ENV } from '../ai/aiConfig.js'
 import { getUsageSummary, resetAiUsageStore } from '../ai/aiUsageStore.js'
 import { checkAiBudgetExceeded } from '../ai/aiBudget.js'
 import { getBudgetUsage } from '../db/budgetRepository.js'
-import { resetAuditLog } from '../ai/aiAuditLog.js'
+import { getAuditLogCount, resetAuditLog } from '../ai/aiAuditLog.js'
 import { resetAiOperationsState } from '../ai/aiOperations.js'
 import {
   INSUFFICIENT_CONTEXT_STATUS,
@@ -416,6 +418,120 @@ describe('AI budget: only requests that reach a handler count', () => {
     const summary = getUsageSummary()
     expect(summary.totalRequests).toBe(2)
     expect(summary.failedRequests).toBe(2)
+  })
+})
+
+describe('requests with a missing or wrong token', () => {
+  const ENV_NAMES = ['SESSION_SECRET', 'ALLOWED_EMAILS', MAINTAINER_EMAILS_ENV, API_RATE_LIMIT_AUTH_FAILURES_ENV]
+  const prevEnv = {}
+  const NO_TOKEN = {}
+  const WRONG_TOKEN = { authorization: 'Bearer not-the-token' }
+  const TOKEN_HEADER = { authorization: 'Bearer test-api-token' }
+  const question = { question: 'What are the bear food storage rules?', campgroundId: 'yosemite-upper-pines' }
+
+  beforeEach(() => {
+    for (const name of ENV_NAMES) prevEnv[name] = process.env[name]
+    resetRateLimitState()
+    resetAiUsageStore()
+    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAiOperationsState()
+    delete process.env[AI_MAINTENANCE_MODE_ENV]
+    delete process.env.ALLOWED_EMAILS
+    delete process.env[API_RATE_LIMIT_AUTH_FAILURES_ENV]
+    process.env[CAMP_SCOUT_API_TOKEN_ENV] = 'test-api-token'
+    process.env.SESSION_SECRET = 'test-session-secret-at-least-16'
+    process.env[MAINTAINER_EMAILS_ENV] = 'owner@example.com'
+  })
+
+  afterEach(() => {
+    for (const name of ENV_NAMES) {
+      if (prevEnv[name] === undefined) delete process.env[name]
+      else process.env[name] = prevEnv[name]
+    }
+  })
+
+  async function send(requestOptions) {
+    const middleware = createAskRouteMiddleware({ answerProvider: fakeAnswerProvider })
+    const { res, state } = createMockResponse()
+    await middleware(createMockRequest(requestOptions), res, jest.fn())
+    return state
+  }
+
+  it.each([
+    ['/api/ask, no token', { body: question, headers: NO_TOKEN }],
+    ['/api/ask, wrong token', { body: question, headers: WRONG_TOKEN }],
+    ['/api/summary, no token', { url: SUMMARY_ROUTE_PATH, body: question, headers: NO_TOKEN }],
+    ['/api/ai/audit, no token', { method: 'GET', url: AI_AUDIT_ROUTE_PATH, headers: NO_TOKEN }],
+    ['/api/ai/dashboard, wrong token', { method: 'GET', url: AI_DASHBOARD_ROUTE_PATH, headers: WRONG_TOKEN }],
+  ])('%s: refused with 401, kept out of the audit log, still on the dashboard counters', async (_name, request) => {
+    const state = await send(request)
+
+    expect(state.statusCode).toBe(401)
+    expect(getAuditLogCount()).toBe(0)
+    expect(getUsageSummary().totalRequests).toBe(1)
+  })
+
+  it('still writes an answered request to the audit log', async () => {
+    expect((await send({ body: question })).statusCode).toBe(200)
+
+    expect(getAuditLogCount()).toBe(1)
+  })
+
+  it('still keeps a signed-in non-maintainer ops refusal in the audit log', async () => {
+    const outsider = signSession({ uid: 'u2', email: 'camper@example.com', name: 'Camper', picture: null })
+
+    const state = await send({
+      method: 'GET',
+      url: AI_AUDIT_ROUTE_PATH,
+      headers: { ...TOKEN_HEADER, cookie: `${SESSION_COOKIE}=${outsider}` },
+    })
+
+    expect(state.statusCode).toBe(403)
+    expect(getAuditLogCount()).toBe(1)
+  })
+
+  it.each([
+    ['/api/ask', { body: question, headers: NO_TOKEN }],
+    ['/api/summary', { url: SUMMARY_ROUTE_PATH, body: question, headers: NO_TOKEN }],
+    ['/api/ai/audit', { method: 'GET', url: AI_AUDIT_ROUTE_PATH, headers: NO_TOKEN }],
+    ['/metrics', { method: 'GET', url: METRICS_ROUTE_PATH, headers: NO_TOKEN }],
+  ])('%s: after 10 failures in a minute the same IP gets 429', async (_name, request) => {
+    for (let i = 0; i < 10; i += 1) expect((await send(request)).statusCode).toBe(401)
+
+    const limited = await send(request)
+
+    expect(limited.statusCode).toBe(429)
+    expect(JSON.parse(limited.body)).toEqual(expect.objectContaining({ error: API_RATE_LIMIT_MESSAGE }))
+  })
+
+  it('counts failures across routes for one IP', async () => {
+    for (let i = 0; i < 5; i += 1) await send({ body: question, headers: NO_TOKEN })
+    for (let i = 0; i < 5; i += 1) await send({ method: 'GET', url: AI_AUDIT_ROUTE_PATH, headers: NO_TOKEN })
+
+    expect((await send({ url: SUMMARY_ROUTE_PATH, body: question, headers: NO_TOKEN })).statusCode).toBe(429)
+  })
+
+  it('stops recording once an IP is over the limit', async () => {
+    for (let i = 0; i < 200; i += 1) await send({ body: question, headers: NO_TOKEN })
+
+    expect(getUsageSummary().totalRequests).toBe(10)
+    expect(getAuditLogCount()).toBe(0)
+    expect(getBudgetUsage().daily.requests).toBe(0)
+  })
+
+  it('does not block a caller with the right token on an IP that is over the limit', async () => {
+    for (let i = 0; i < 50; i += 1) await send({ body: question, headers: NO_TOKEN })
+
+    expect((await send({ body: question })).statusCode).toBe(200)
+  })
+
+  it('does not count a signed-in ops refusal as a token failure', async () => {
+    const outsider = signSession({ uid: 'u2', email: 'camper@example.com', name: 'Camper', picture: null })
+    const headers = { ...TOKEN_HEADER, cookie: `${SESSION_COOKIE}=${outsider}` }
+
+    for (let i = 0; i < 15; i += 1) {
+      expect((await send({ method: 'GET', url: AI_AUDIT_ROUTE_PATH, headers })).statusCode).toBe(403)
+    }
   })
 })
 

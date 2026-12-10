@@ -29,11 +29,12 @@ import {
   checkRouteRateLimit,
   resolveClientIp,
   resolveConfiguredApiToken,
+  API_RATE_LIMIT_MESSAGE,
   API_UNAUTHORIZED_MESSAGE,
+  registerAuthFailure,
   resolveProtectedAnswerProvider,
   validateApiAccess,
   type ApiAccessFailure,
-  type ApiAccessResult,
 } from './apiProtection.js'
 import { handleAskRequest, INVALID_JSON_ERROR } from './askHandler.js'
 import { handleDonateRequest } from './donateHandler.js'
@@ -190,16 +191,34 @@ function parseOptionalQueryFloat(value: string | null): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+/** An ops refusal. `tokenRefused` marks the ones made before any session was looked at. */
+type OpsAccessResult = { ok: true } | (ApiAccessFailure & { tokenRefused?: boolean })
+
+/**
+ * A request refused for a missing or wrong API token can come from anyone, so
+ * it is limited per IP and kept out of the audit log. Returns true when this IP
+ * is over the limit: the caller then answers 429 and records nothing at all,
+ * so a flood cannot grow memory, the audit file or the request log.
+ * Only a 401 counts. A 503 ("token not configured") is our fault, not theirs.
+ */
+function isOverAuthFailureLimit(failure: ApiAccessFailure, clientIp: string): boolean {
+  return failure.statusCode === 401 && registerAuthFailure(clientIp).limited
+}
+
+function sendAuthFailureLimited(res: ServerResponse, correlationId: string): void {
+  sendJsonResponse(res, 429, { error: API_RATE_LIMIT_MESSAGE }, { correlationId })
+}
+
 /**
  * The ops routes show AI spend, usage totals and client IP addresses. The API token is
  * not enough: every signed-in user's page carries it (sendRuntimeConfigScript),
  * and sign-in is open to any Google account. So they also need a signed-in
  * session whose email is on MAINTAINER_EMAILS. No list means nobody.
  */
-function validateOpsAccess(req: IncomingMessage): ApiAccessResult {
+function validateOpsAccess(req: IncomingMessage): OpsAccessResult {
   const access = validateApiAccess(req)
   if (!access.ok) {
-    return access
+    return { ...(access as ApiAccessFailure), tokenRefused: true }
   }
 
   const verified = verifySession(parseCookies(req)[SESSION_COOKIE])
@@ -228,7 +247,11 @@ function handleOpsRoutes(req: IncomingMessage, res: ServerResponse, correlationI
     // the other AI-ops routes.
     const access = validateOpsAccess(req)
     if (!access.ok) {
-      const failure = access as ApiAccessFailure
+      const failure = access as ApiAccessFailure & { tokenRefused?: boolean }
+      if (failure.tokenRefused && isOverAuthFailureLimit(failure, resolveClientIp(req))) {
+        sendAuthFailureLimited(res, correlationId)
+        return true
+      }
       sendJsonResponse(res, failure.statusCode, failure.body, { correlationId })
       return true
     }
@@ -252,17 +275,24 @@ function handleOpsRoutes(req: IncomingMessage, res: ServerResponse, correlationI
 
   const access = validateOpsAccess(req)
   if (!access.ok) {
-    const failure = access as ApiAccessFailure
+    const failure = access as ApiAccessFailure & { tokenRefused?: boolean }
+    const clientIp = resolveClientIp(req)
+    if (failure.tokenRefused && isOverAuthFailureLimit(failure, clientIp)) {
+      sendAuthFailureLimited(res, correlationId)
+      return true
+    }
     sendJsonResponse(res, failure.statusCode, failure.body, { correlationId })
     finalizeAiRequest({
       endpoint: pathname,
       correlationId,
       provider: 'none',
       latencyMs: 0,
-      clientIp: resolveClientIp(req),
+      clientIp,
       authenticatedUser: resolveAuthenticatedUser(req),
       responseStatus: failure.statusCode,
       persistAudit: false,
+      // A signed-in refusal (no session, not a maintainer) stays in the in-memory audit log.
+      audit: failure.tokenRefused !== true,
       countsTowardBudget: false,
     })
     return true
@@ -403,6 +433,10 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
       const access = validateApiAccess(req)
       if (!access.ok) {
         const failure = access as ApiAccessFailure
+        if (isOverAuthFailureLimit(failure, clientIp)) {
+          sendAuthFailureLimited(res, correlationId)
+          return
+        }
         sendJsonResponse(res, failure.statusCode, failure.body, { correlationId })
         finalizeAiRequest({
           endpoint: pathname,
@@ -412,6 +446,7 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
           clientIp,
           authenticatedUser: resolveAuthenticatedUser(req),
           responseStatus: failure.statusCode,
+          audit: false,
           countsTowardBudget: false,
         })
         return
