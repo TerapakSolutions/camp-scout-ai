@@ -37,9 +37,13 @@ export function buildAuthUrl(state: string): string {
 
 /** Google signed the user in, but has not verified that they own the email address. */
 export class UnverifiedEmailError extends Error {
-  constructor() {
+  /** `typeof` the email_verified claim ("undefined" when absent). Safe to log: never the value. */
+  readonly claimType: string
+
+  constructor(claim: unknown) {
     super('id_token email is not verified')
     this.name = 'UnverifiedEmailError'
+    this.claimType = claim === null ? 'null' : typeof claim
   }
 }
 
@@ -55,9 +59,12 @@ export function decodeIdToken(idToken: string): GoogleUser {
   }
   if (!claims.sub || !claims.email) throw new Error('id_token missing sub/email')
   // The email decides access (ALLOWED_EMAILS, MAINTAINER_EMAILS), so only an
-  // address Google has verified counts. An ID token carries a boolean; a
-  // missing claim or any other value is refused.
-  if (claims.email_verified !== true) throw new UnverifiedEmailError()
+  // address Google has verified counts. Google's docs show the claim both as
+  // a boolean and as the string "true", and no real token has been captured
+  // here yet, so both are accepted. A missing claim or anything else is refused.
+  if (claims.email_verified !== true && claims.email_verified !== 'true') {
+    throw new UnverifiedEmailError(claims.email_verified)
+  }
   return { sub: claims.sub, email: claims.email, name: claims.name, picture: claims.picture }
 }
 

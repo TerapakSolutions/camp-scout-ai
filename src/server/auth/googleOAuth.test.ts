@@ -1,9 +1,11 @@
 /** @jest-environment node */
 import { decodeIdToken, exchangeCodeForUser, UnverifiedEmailError } from './googleOAuth.js'
 
-// Claim names and types follow Google's documented ID token payload
+// Claim names follow Google's documented ID token payload
 // (https://developers.google.com/identity/openid-connect/openid-connect#an-id-tokens-payload).
-// Values are examples.
+// Values are examples, NOT captured from a real sign-in. That page shows email_verified as the
+// string "true"; real tokens are expected to carry a boolean. Replace with a captured shape
+// after the first real sign-in.
 const GOOGLE_CLAIMS = {
   iss: 'https://accounts.google.com',
   azp: '1234987819200.apps.googleusercontent.com',
@@ -45,9 +47,39 @@ describe('decodeIdToken', () => {
     expect(() => decodeIdToken(idToken(claims))).toThrow(UnverifiedEmailError)
   })
 
-  it.each(['true', 'false', 1, null])('refuses email_verified = %p (only boolean true counts)', (value) => {
+  it('accepts email_verified as the string "true", the form Google\'s own example payload shows', () => {
+    const token = idToken({ ...GOOGLE_CLAIMS, email_verified: 'true' })
+    expect(decodeIdToken(token).email).toBe('camper@example.com')
+  })
+
+  it.each([
+    ['false', 'string'],
+    ['TRUE', 'string'],
+    [' true', 'string'],
+    [1, 'number'],
+    [null, 'null'],
+    [false, 'boolean'],
+    [{}, 'object'],
+  ])('refuses email_verified = %p and reports only its type', (value, claimType) => {
     const token = idToken({ ...GOOGLE_CLAIMS, email_verified: value })
-    expect(() => decodeIdToken(token)).toThrow(UnverifiedEmailError)
+    let thrown: unknown
+    try {
+      decodeIdToken(token)
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(UnverifiedEmailError)
+    expect((thrown as UnverifiedEmailError).claimType).toBe(claimType)
+  })
+
+  it('reports a missing claim as type "undefined"', () => {
+    const { email_verified: _omitted, ...claims } = GOOGLE_CLAIMS
+    try {
+      decodeIdToken(idToken(claims))
+      throw new Error('expected a refusal')
+    } catch (error) {
+      expect((error as UnverifiedEmailError).claimType).toBe('undefined')
+    }
   })
 
   it('still refuses a token with no sub or no email', () => {

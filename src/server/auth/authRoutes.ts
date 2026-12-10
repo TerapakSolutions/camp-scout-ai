@@ -97,6 +97,11 @@ export async function handleAuthRoutes(
       ])
     } catch (error) {
       if (error instanceof UnverifiedEmailError) {
+        // Only the claim's type: if real tokens ever carry a shape this check
+        // refuses, the log shows it without naming anyone.
+        process.stderr.write(
+          `[auth] sign-in refused: email_verified claim is not true (type: ${error.claimType})\n`,
+        )
         res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' })
         res.end(
           '<!doctype html><meta charset="utf-8"><title>Email not verified</title>' +

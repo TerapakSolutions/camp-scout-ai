@@ -10,7 +10,8 @@ import { handleAuthRoutes } from './authRoutes.js'
 import { OAUTH_STATE_COOKIE, SESSION_COOKIE } from './cookies.js'
 import { MAINTAINER_EMAILS_ENV } from './maintainers.js'
 
-// Claim names and types follow Google's documented ID token payload. Values are examples.
+// Claim names follow Google's documented ID token payload. Values are examples, NOT captured from a
+// real sign-in; Google's example shows email_verified as the string "true", so both forms are tested.
 const GOOGLE_CLAIMS = {
   iss: 'https://accounts.google.com',
   aud: 'test-client-id',
@@ -118,6 +119,13 @@ describe('Google sign-in callback', () => {
     expect(getDb().select().from(users).all().map((u) => u.email)).toEqual(['owner@example.com'])
   })
 
+  it('signs in when email_verified arrives as the string "true"', async () => {
+    const state = await callback({ ...GOOGLE_CLAIMS, email_verified: 'true' })
+
+    expect(state.status).toBe(302)
+    expect(sessionCookies(state)).toHaveLength(1)
+  })
+
   it('refuses an unverified email: no session, no user row', async () => {
     const state = await callback({ ...GOOGLE_CLAIMS, email_verified: false })
 
@@ -125,6 +133,24 @@ describe('Google sign-in callback', () => {
     expect(state.body).toContain('verified')
     expect(sessionCookies(state)).toHaveLength(0)
     expect(getDb().select().from(users).all()).toEqual([])
+  })
+
+  it('logs a refusal with the claim type only, never the email', async () => {
+    const written: string[] = []
+    const spy = jest.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk))
+      return true
+    })
+    try {
+      await callback({ ...GOOGLE_CLAIMS, email_verified: 'false' })
+    } finally {
+      spy.mockRestore()
+    }
+
+    const line = written.find((w) => w.includes('[auth] sign-in refused'))
+    expect(line).toContain('(type: string)')
+    expect(line).not.toContain('owner@example.com')
+    expect(line).not.toContain(GOOGLE_CLAIMS.sub)
   })
 
   it('refuses a token with no email_verified claim', async () => {
