@@ -22,6 +22,7 @@ export const AI_HOURLY_DOLLAR_LIMIT_ENV = 'AI_HOURLY_DOLLAR_LIMIT'
 
 export const AI_AUDIT_LOG_PATH_ENV = 'AI_AUDIT_LOG_PATH'
 export const AI_AUDIT_LOG_RETENTION_DAYS_ENV = 'AI_AUDIT_LOG_RETENTION_DAYS'
+export const AI_AUDIT_LOG_MAX_ENTRIES_ENV = 'AI_AUDIT_LOG_MAX_ENTRIES'
 
 export const AI_COST_ALERT_WEBHOOK_URL_ENV = 'AI_COST_ALERT_WEBHOOK_URL'
 export const AI_COST_ALERT_EMAIL_ENV = 'AI_COST_ALERT_EMAIL'
@@ -34,6 +35,7 @@ export const AI_DISABLED_MESSAGE = 'AI is globally disabled. Using fake provider
 
 const DEFAULT_AUDIT_LOG_PATH = '.ai-audit/audit-log.jsonl'
 const DEFAULT_AUDIT_RETENTION_DAYS = 30
+const DEFAULT_AUDIT_MAX_ENTRIES = 10_000
 
 /**
  * Parses a boolean environment variable.
@@ -154,6 +156,15 @@ export function resolveAuditLogPath() {
 export function resolveAuditLogRetentionDays() {
   const parsed = Number.parseInt(process.env[AI_AUDIT_LOG_RETENTION_DAYS_ENV] ?? '', 10)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AUDIT_RETENTION_DAYS
+}
+
+/**
+ * Most entries the audit log keeps, in memory and (within a factor of two) on disk.
+ * @returns {number}
+ */
+export function resolveAuditLogMaxEntries() {
+  const parsed = Number.parseInt(process.env[AI_AUDIT_LOG_MAX_ENTRIES_ENV] ?? '', 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AUDIT_MAX_ENTRIES
 }
 
 /**

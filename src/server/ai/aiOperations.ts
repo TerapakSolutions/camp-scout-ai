@@ -127,6 +127,7 @@ export function checkAiEndpointAccess(params) {
  *   cacheHit?: boolean,
  *   persistAudit?: boolean,
  *   countsTowardBudget?: boolean, // default true; pass false when the request was refused before a handler ran
+ *   audit?: boolean, // default true; pass false to keep the request out of the audit log (memory and file)
  * }} params
  */
 export function finalizeAiRequest(params) {
@@ -152,7 +153,9 @@ export function finalizeAiRequest(params) {
     responseStatus: record.responseStatus,
   })
 
-  appendAuditLogEntry(auditEntryFromRecord(record), { persist: params.persistAudit !== false })
+  if (params.audit !== false) {
+    appendAuditLogEntry(auditEntryFromRecord(record), { persist: params.persistAudit !== false })
+  }
   evaluateRequestThresholdWarnings(record)
   evaluateCostAlerts()
 }

@@ -5,7 +5,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { resolveAuditLogPath, resolveAuditLogRetentionDays } from './aiConfig.js'
+import { resolveAuditLogMaxEntries, resolveAuditLogPath, resolveAuditLogRetentionDays } from './aiConfig.js'
 
 export interface AuditLogEntry {
   timestamp: string
@@ -30,6 +30,31 @@ let inMemoryAuditLog: AuditLogEntry[] = []
 
 /** @type {boolean} */
 let loadedFromDisk = false
+
+/** Lines in the audit file, as far as this process knows (read at load, then counted on append). */
+let fileLineCount = 0
+
+/** Keeps entries inside the retention window, then only the newest `resolveAuditLogMaxEntries()`. */
+function trimEntries(entries: AuditLogEntry[]): AuditLogEntry[] {
+  const cutoff = Date.now() - resolveAuditLogRetentionDays() * 24 * 60 * 60 * 1000
+  const recent = entries.filter((record) => {
+    const recordTime = Date.parse(record.timestamp)
+    return Number.isFinite(recordTime) && recordTime >= cutoff
+  })
+  const maxEntries = resolveAuditLogMaxEntries()
+  return recent.length > maxEntries ? recent.slice(-maxEntries) : recent
+}
+
+/**
+ * Rewrites the audit file with only its own newest lines. It reads the file,
+ * not memory, because memory also holds entries that were never meant for disk.
+ */
+function compactAuditLogFile(filePath: string): void {
+  const lines = readFileSync(filePath, 'utf8').split('\n').filter((line) => line.trim().length > 0)
+  const kept = lines.slice(-resolveAuditLogMaxEntries())
+  writeFileSync(filePath, kept.length > 0 ? `${kept.join('\n')}\n` : '', 'utf8')
+  fileLineCount = kept.length
+}
 
 /**
  * @param {string} filePath
@@ -59,7 +84,11 @@ export function loadAuditLogFromDisk(filePath = resolveAuditLogPath()) {
   try {
     const content = readFileSync(filePath, 'utf8')
     const lines = content.split('\n').filter((line) => line.trim().length > 0)
-    inMemoryAuditLog = lines.map((line) => JSON.parse(line))
+    fileLineCount = lines.length
+    inMemoryAuditLog = trimEntries(lines.map((line) => JSON.parse(line)))
+    if (fileLineCount > resolveAuditLogMaxEntries()) {
+      compactAuditLogFile(filePath)
+    }
   } catch {
     inMemoryAuditLog = []
   }
@@ -84,19 +113,19 @@ export function appendAuditLogEntry(entry: AuditLogEntry, options: AppendAuditLo
   loadAuditLogFromDisk(options.filePath)
 
   inMemoryAuditLog.push(entry)
-
-  const retentionDays = resolveAuditLogRetentionDays()
-  const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000
-  inMemoryAuditLog = inMemoryAuditLog.filter((record) => {
-    const recordTime = Date.parse(record.timestamp)
-    return Number.isFinite(recordTime) && recordTime >= cutoff
-  })
+  inMemoryAuditLog = trimEntries(inMemoryAuditLog)
 
   if (options.persist !== false) {
     try {
       const filePath = options.filePath ?? resolveAuditLogPath()
       ensureAuditLogDirectory(filePath)
       appendFileSync(filePath, `${JSON.stringify(entry)}\n`, 'utf8')
+      fileLineCount += 1
+      // The file may reach twice the limit before it is cut back to the limit,
+      // so the rewrite happens once per `limit` appends, not on every one.
+      if (fileLineCount >= resolveAuditLogMaxEntries() * 2) {
+        compactAuditLogFile(filePath)
+      }
     } catch {
       // Audit log persistence failures should not break request handling.
     }
@@ -120,6 +149,7 @@ export function queryRecentAuditLog(limit = 50) {
 export function resetAuditLog(filePath = resolveAuditLogPath()) {
   inMemoryAuditLog = []
   loadedFromDisk = false
+  fileLineCount = 0
 
   if (existsSync(filePath)) {
     try {
