@@ -191,7 +191,7 @@ function parseOptionalQueryFloat(value: string | null): number | undefined {
 }
 
 /**
- * The ops routes show every user's AI questions and costs. The API token is
+ * The ops routes show AI spend, usage totals and client IP addresses. The API token is
  * not enough: every signed-in user's page carries it (sendRuntimeConfigScript),
  * and sign-in is open to any Google account. So they also need a signed-in
  * session whose email is on MAINTAINER_EMAILS. No list means nobody.

@@ -40,7 +40,7 @@ fly secrets set AI_ENABLED=false
 
 ## Investigating Unexpected Spend
 
-1. Open `GET /api/ai/dashboard` (requires API token and a maintainer session).
+1. Read `GET /api/ai/dashboard` (see "Reading an ops route" below).
 2. Review `spend.requestsToday`, `estimatedOpenAiCostUsd`, and `requestsByEndpoint`.
 3. Query recent audit entries: `GET /api/ai/audit?limit=100`.
 4. Check Fly logs for `[AI request]` and `[AI cost alert]` entries.
@@ -132,5 +132,23 @@ Each `[AI request]` log includes: timestamp, endpoint, requestId, correlationId,
 
 "Maintainer session" means the session cookie of a signed-in user whose email is in the
 `MAINTAINER_EMAILS` secret (comma-separated). With no list set, these routes return `403` to everyone.
+
+### Reading an ops route
+
+A browser tab sends the session cookie but not the token header, and `curl` has no cookie, so neither
+works on its own. To read a route:
+
+1. Sign in to the site as a maintainer.
+2. Open the browser console on the site and run the following, with the route you want:
+
+   ```js
+   fetch('/api/ai/dashboard', {
+     headers: { Authorization: 'Bearer ' + window.__CAMP_SCOUT_RUNTIME__.apiToken },
+   }).then((r) => r.json()).then(console.log)
+   ```
+
+   For `/metrics` and `?format=csv`, use `r.text()` in place of `r.json()`.
+
+This method is derived from the code and has not been run against a deployed instance yet.
 
 All AI endpoints return an `x-correlation-id` header and include `correlationId` in JSON responses.

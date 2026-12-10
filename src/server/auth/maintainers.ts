@@ -1,6 +1,6 @@
 /**
  * Maintainer list for the ops routes (`/metrics`, `/api/ai/*`). Those routes
- * show every user's AI questions and costs, so sign-in alone isn't enough:
+ * show AI spend, usage totals and client IP addresses, so sign-in alone isn't enough:
  * since 2026-10-30 any Google account can sign in (see allowlist.ts).
  *
  * Unlike ALLOWED_EMAILS, "no list" means NOBODY. MAINTAINER_EMAILS is a
