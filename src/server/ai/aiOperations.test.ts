@@ -234,11 +234,11 @@ describe('aiUsageStore and budgets', () => {
 
 describe('aiAuditLog', () => {
   beforeEach(() => {
-    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAuditLog()
   })
 
   afterEach(() => {
-    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAuditLog()
   })
 
   it('stores and queries recent audit entries', () => {

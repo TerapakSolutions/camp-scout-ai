@@ -109,7 +109,7 @@ describe('createAskRouteMiddleware', () => {
   beforeEach(() => {
     resetRateLimitState()
     resetAiUsageStore()
-    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAuditLog()
     resetAiOperationsState()
     delete process.env[AI_MAINTENANCE_MODE_ENV]
     process.env[CAMP_SCOUT_API_TOKEN_ENV] = 'test-api-token'
@@ -305,7 +305,7 @@ describe('AI budget: only requests that reach a handler count', () => {
     for (const name of ENV_NAMES) prevEnv[name] = process.env[name]
     resetRateLimitState()
     resetAiUsageStore()
-    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAuditLog()
     resetAiOperationsState()
     delete process.env[AI_MAINTENANCE_MODE_ENV]
     delete process.env.ALLOWED_EMAILS
@@ -433,7 +433,7 @@ describe('requests with a missing or wrong token', () => {
     for (const name of ENV_NAMES) prevEnv[name] = process.env[name]
     resetRateLimitState()
     resetAiUsageStore()
-    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAuditLog()
     resetAiOperationsState()
     delete process.env[AI_MAINTENANCE_MODE_ENV]
     delete process.env.ALLOWED_EMAILS
@@ -553,7 +553,7 @@ describe('ops routes: /metrics and /api/ai/*', () => {
   beforeEach(() => {
     resetRateLimitState()
     resetAiUsageStore()
-    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAuditLog()
     resetAiOperationsState()
     process.env[CAMP_SCOUT_API_TOKEN_ENV] = 'test-api-token'
     process.env.SESSION_SECRET = 'test-session-secret-at-least-16'
