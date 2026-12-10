@@ -113,7 +113,7 @@ beforeEach(() => {
   process.env[CAMP_SCOUT_API_TOKEN_ENV] = 'test-api-token'
   resetRateLimitState()
   resetAiUsageStore()
-  resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+  resetAuditLog()
   resetAiOperationsState()
   resetBudgetLogState()
   __resetGoogleTokenCacheForTests()
