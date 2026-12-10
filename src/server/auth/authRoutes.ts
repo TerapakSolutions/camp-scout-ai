@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '../db/index.js'
 import { users } from '../db/schema.js'
 import { isEmailAllowed } from './allowlist.js'
-import { buildAuthUrl, exchangeCodeForUser } from './googleOAuth.js'
+import { buildAuthUrl, exchangeCodeForUser, UnverifiedEmailError } from './googleOAuth.js'
 import { signSession, verifySession, SESSION_TTL_SECONDS, type SessionUser } from './jwt.js'
 import {
   clearCookie,
@@ -95,7 +95,18 @@ export async function handleAuthRoutes(
         serializeCookie(SESSION_COOKIE, jwt, { maxAgeSeconds: SESSION_TTL_SECONDS }),
         clearCookie(OAUTH_STATE_COOKIE),
       ])
-    } catch {
+    } catch (error) {
+      if (error instanceof UnverifiedEmailError) {
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' })
+        res.end(
+          '<!doctype html><meta charset="utf-8"><title>Email not verified</title>' +
+            '<body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem;text-align:center">' +
+            '<h1>🏕 Camp Scout AI</h1><p>Google hasn\'t verified the email address on this account, so we can\'t sign you in. ' +
+            'Verify it with Google, or use a different account.</p>' +
+            '<p><a href="/">Back</a></p></body>',
+        )
+        return true
+      }
       sendJson(res, 500, { error: 'Sign-in failed.' })
     }
     return true
