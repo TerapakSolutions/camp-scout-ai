@@ -262,10 +262,14 @@ Configure daily and hourly limits via environment variables. When exceeded, AI e
 
 | Endpoint | Auth | Description |
 |----------|------|-------------|
-| `GET /metrics` | None | Prometheus-compatible AI metrics |
-| `GET /api/ai/dashboard` | API token | Spend dashboard and endpoint monitoring |
-| `GET /api/ai/audit?limit=N` | API token | Recent AI audit log entries |
-| `GET /api/ai/reconciliation` | API token | Cost reconciliation report |
+| `GET /metrics` | API token + maintainer session | Prometheus-compatible AI metrics |
+| `GET /api/ai/dashboard` | API token + maintainer session | Spend dashboard and endpoint monitoring |
+| `GET /api/ai/audit?limit=N` | API token + maintainer session | Recent AI audit log entries |
+| `GET /api/ai/reconciliation` | API token + maintainer session | Cost reconciliation report |
+
+These routes show AI spend, usage totals and client IP addresses, so the API token alone is not
+enough: the request must also carry the session cookie of a signed-in user whose email is in `MAINTAINER_EMAILS`
+(comma-separated). When `MAINTAINER_EMAILS` is unset, the routes refuse everyone with `403`.
 
 All responses include an `x-correlation-id` header for end-to-end request tracing.
 

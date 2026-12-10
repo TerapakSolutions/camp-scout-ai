@@ -15,6 +15,8 @@ import {
   HEALTH_READY_ROUTE_PATH,
   METRICS_ROUTE_PATH,
   AI_DASHBOARD_ROUTE_PATH,
+  AI_AUDIT_ROUTE_PATH,
+  AI_RECONCILIATION_ROUTE_PATH,
   RUNTIME_CONFIG_PATH,
   SUMMARY_ROUTE_PATH,
   createAskRouteMiddleware,
@@ -33,6 +35,7 @@ import { EMPTY_QUESTION_ERROR } from './askHandler.js'
 import { DONATIONS_NOT_CONFIGURED_ERROR } from './donateHandler.js'
 import { SESSION_COOKIE } from '../auth/cookies.js'
 import { signSession } from '../auth/jwt.js'
+import { MAINTAINER_EMAILS_ENV } from '../auth/maintainers.js'
 import { __resetDbForTests } from '../db/index.js'
 
 function createMockResponse() {
@@ -285,34 +288,140 @@ describe('createAskRouteMiddleware', () => {
     const payload = JSON.parse(state.body ?? '{}')
     expect(payload.error).toContain('maintenance')
   })
+})
 
-  it('serves Prometheus metrics at GET /metrics', async () => {
+describe('ops routes: /metrics and /api/ai/*', () => {
+  const prevSecret = process.env.SESSION_SECRET
+  const prevMaintainers = process.env[MAINTAINER_EMAILS_ENV]
+  const prevAllowed = process.env.ALLOWED_EMAILS
+  const maintainer = { uid: 'u1', email: 'owner@example.com', name: 'Owner', picture: null }
+  const signedInUser = { uid: 'u2', email: 'camper@example.com', name: 'Camper', picture: null }
+  const OPS_ROUTES = [
+    METRICS_ROUTE_PATH,
+    AI_DASHBOARD_ROUTE_PATH,
+    AI_AUDIT_ROUTE_PATH,
+    AI_RECONCILIATION_ROUTE_PATH,
+    `${AI_RECONCILIATION_ROUTE_PATH}?format=csv`,
+  ]
+  const TOKEN_HEADER = { authorization: 'Bearer test-api-token' }
+
+  beforeEach(() => {
+    resetRateLimitState()
+    resetAiUsageStore()
+    resetAuditLog('/tmp/camp-scout-ai-test-audit.jsonl')
+    resetAiOperationsState()
+    process.env[CAMP_SCOUT_API_TOKEN_ENV] = 'test-api-token'
+    process.env.SESSION_SECRET = 'test-session-secret-at-least-16'
+    process.env[MAINTAINER_EMAILS_ENV] = 'owner@example.com'
+    // Open sign-in, as in production: any Google account passes the allow-list.
+    delete process.env.ALLOWED_EMAILS
+  })
+
+  afterAll(() => {
+    const restore = (name, value) => {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    restore('SESSION_SECRET', prevSecret)
+    restore(MAINTAINER_EMAILS_ENV, prevMaintainers)
+    restore('ALLOWED_EMAILS', prevAllowed)
+  })
+
+  async function fetchOps(url, headers) {
     const middleware = createAskRouteMiddleware({ answerProvider: fakeAnswerProvider })
-    const req = createMockRequest({ method: 'GET', url: METRICS_ROUTE_PATH, body: null })
+    const req = createMockRequest({ method: 'GET', url, body: null, headers })
     const { res, state } = createMockResponse()
+    const next = jest.fn()
+    await middleware(req, res, next)
+    expect(next).not.toHaveBeenCalled()
+    return state
+  }
 
-    await middleware(req, res, jest.fn())
+  const cookieFor = (user, ttlSeconds) => ({
+    cookie: `${SESSION_COOKIE}=${ttlSeconds === undefined ? signSession(user) : signSession(user, ttlSeconds)}`,
+  })
+
+  it('serves Prometheus metrics to a maintainer', async () => {
+    const state = await fetchOps(METRICS_ROUTE_PATH, { ...TOKEN_HEADER, ...cookieFor(maintainer) })
 
     expect(state.statusCode).toBe(200)
     expect(state.headers['content-type']).toContain('text/plain')
     expect(state.body).toContain('ai_requests_total')
   })
 
-  it('serves the AI dashboard at GET /api/ai/dashboard', async () => {
-    const middleware = createAskRouteMiddleware({ answerProvider: fakeAnswerProvider })
-    const req = createMockRequest({
-      method: 'GET',
-      url: AI_DASHBOARD_ROUTE_PATH,
-      body: null,
-    })
-    const { res, state } = createMockResponse()
-
-    await middleware(req, res, jest.fn())
+  it('serves the AI dashboard to a maintainer', async () => {
+    const state = await fetchOps(AI_DASHBOARD_ROUTE_PATH, { ...TOKEN_HEADER, ...cookieFor(maintainer) })
 
     expect(state.statusCode).toBe(200)
     const payload = JSON.parse(state.body ?? '{}')
     expect(payload.spend).toBeDefined()
     expect(payload.monitoring).toBeDefined()
+  })
+
+  it('serves the audit log and the reconciliation report to a maintainer', async () => {
+    const headers = { ...TOKEN_HEADER, ...cookieFor(maintainer) }
+
+    const audit = await fetchOps(AI_AUDIT_ROUTE_PATH, headers)
+    expect(audit.statusCode).toBe(200)
+    expect(Array.isArray(JSON.parse(audit.body).entries)).toBe(true)
+
+    const report = await fetchOps(AI_RECONCILIATION_ROUTE_PATH, headers)
+    expect(report.statusCode).toBe(200)
+
+    const csv = await fetchOps(`${AI_RECONCILIATION_ROUTE_PATH}?format=csv`, headers)
+    expect(csv.statusCode).toBe(200)
+    expect(csv.headers['content-type']).toContain('text/csv')
+  })
+
+  it.each(OPS_ROUTES)('%s refuses a signed-in user who is not a maintainer', async (url) => {
+    const state = await fetchOps(url, { ...TOKEN_HEADER, ...cookieFor(signedInUser) })
+
+    expect(state.statusCode).toBe(403)
+    expect(JSON.parse(state.body)).toEqual(expect.objectContaining({ error: 'Forbidden.' }))
+  })
+
+  it.each(OPS_ROUTES)('%s refuses the API token alone, with no session', async (url) => {
+    const state = await fetchOps(url, TOKEN_HEADER)
+
+    expect(state.statusCode).toBe(401)
+    expect(JSON.parse(state.body)).toEqual(expect.objectContaining({ error: API_UNAUTHORIZED_MESSAGE }))
+  })
+
+  it.each(OPS_ROUTES)('%s refuses a maintainer session without the API token', async (url) => {
+    const state = await fetchOps(url, cookieFor(maintainer))
+
+    expect(state.statusCode).toBe(401)
+  })
+
+  it.each(OPS_ROUTES)('%s refuses everyone when no maintainer list is set', async (url) => {
+    delete process.env[MAINTAINER_EMAILS_ENV]
+
+    const state = await fetchOps(url, { ...TOKEN_HEADER, ...cookieFor(maintainer) })
+
+    expect(state.statusCode).toBe(403)
+  })
+
+  it('refuses an expired maintainer session', async () => {
+    const state = await fetchOps(AI_AUDIT_ROUTE_PATH, { ...TOKEN_HEADER, ...cookieFor(maintainer, -60) })
+
+    expect(state.statusCode).toBe(401)
+  })
+
+  it('refuses a maintainer session signed with a different secret', async () => {
+    const headers = { ...TOKEN_HEADER, ...cookieFor(maintainer) }
+    process.env.SESSION_SECRET = 'a-completely-different-secret-xx'
+
+    const state = await fetchOps(AI_AUDIT_ROUTE_PATH, headers)
+
+    expect(state.statusCode).toBe(401)
+  })
+
+  it('refuses a maintainer who is no longer on the sign-in allow-list', async () => {
+    process.env.ALLOWED_EMAILS = 'someone-else@example.com'
+
+    const state = await fetchOps(AI_AUDIT_ROUTE_PATH, { ...TOKEN_HEADER, ...cookieFor(maintainer) })
+
+    expect(state.statusCode).toBe(401)
   })
 })
 

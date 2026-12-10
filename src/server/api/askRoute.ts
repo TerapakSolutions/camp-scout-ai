@@ -29,15 +29,18 @@ import {
   checkRouteRateLimit,
   resolveClientIp,
   resolveConfiguredApiToken,
+  API_UNAUTHORIZED_MESSAGE,
   resolveProtectedAnswerProvider,
   validateApiAccess,
   type ApiAccessFailure,
+  type ApiAccessResult,
 } from './apiProtection.js'
 import { handleAskRequest, INVALID_JSON_ERROR } from './askHandler.js'
 import { handleDonateRequest } from './donateHandler.js'
 import { handleSummaryRequest } from './summaryHandler.js'
 import { parseCookies, SESSION_COOKIE } from '../auth/cookies.js'
 import { isEmailAllowed } from '../auth/allowlist.js'
+import { isMaintainerEmail } from '../auth/maintainers.js'
 import { verifySession } from '../auth/jwt.js'
 import { getDb } from '../db/index.js'
 import { getWatcherStatus } from '../availability/scheduler.js'
@@ -60,6 +63,8 @@ export const AI_AUDIT_ROUTE_PATH = '/api/ai/audit'
 export const AI_RECONCILIATION_ROUTE_PATH = '/api/ai/reconciliation'
 
 const PROTECTED_ROUTE_PATHS = new Set([ASK_ROUTE_PATH, SUMMARY_ROUTE_PATH])
+export const OPS_FORBIDDEN_MESSAGE = 'Forbidden.'
+
 const AI_OPS_ROUTE_PATHS = new Set([
   AI_DASHBOARD_ROUTE_PATH,
   AI_AUDIT_ROUTE_PATH,
@@ -185,6 +190,30 @@ function parseOptionalQueryFloat(value: string | null): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+/**
+ * The ops routes show AI spend, usage totals and client IP addresses. The API token is
+ * not enough: every signed-in user's page carries it (sendRuntimeConfigScript),
+ * and sign-in is open to any Google account. So they also need a signed-in
+ * session whose email is on MAINTAINER_EMAILS. No list means nobody.
+ */
+function validateOpsAccess(req: IncomingMessage): ApiAccessResult {
+  const access = validateApiAccess(req)
+  if (!access.ok) {
+    return access
+  }
+
+  const verified = verifySession(parseCookies(req)[SESSION_COOKIE])
+  if (!verified || !isEmailAllowed(verified.email)) {
+    return { ok: false, statusCode: 401, body: { error: API_UNAUTHORIZED_MESSAGE } }
+  }
+
+  if (!isMaintainerEmail(verified.email)) {
+    return { ok: false, statusCode: 403, body: { error: OPS_FORBIDDEN_MESSAGE } }
+  }
+
+  return { ok: true }
+}
+
 function handleOpsRoutes(req: IncomingMessage, res: ServerResponse, correlationId: string): boolean {
   const pathname = req.url?.split('?')[0] ?? ''
 
@@ -195,9 +224,9 @@ function handleOpsRoutes(req: IncomingMessage, res: ServerResponse, correlationI
       return true
     }
 
-    // Metrics expose request/token/cost internals — require the API token,
-    // like the other AI-ops routes.
-    const access = validateApiAccess(req)
+    // Metrics expose request/token/cost internals: maintainers only, like
+    // the other AI-ops routes.
+    const access = validateOpsAccess(req)
     if (!access.ok) {
       const failure = access as ApiAccessFailure
       sendJsonResponse(res, failure.statusCode, failure.body, { correlationId })
@@ -221,7 +250,7 @@ function handleOpsRoutes(req: IncomingMessage, res: ServerResponse, correlationI
     return true
   }
 
-  const access = validateApiAccess(req)
+  const access = validateOpsAccess(req)
   if (!access.ok) {
     const failure = access as ApiAccessFailure
     sendJsonResponse(res, failure.statusCode, failure.body, { correlationId })
