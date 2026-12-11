@@ -120,10 +120,20 @@ function parseFilters(raw: string | null): SiteFilters | null {
   }
 }
 
+/**
+ * How long to wait before reading a campground again after the booking site said it does not
+ * exist. Reading it every poll spends the shared call budget and can never find a site. It is
+ * still retried, in case the id comes back.
+ */
+export const NOT_FOUND_RETRY_SECONDS = 6 * 60 * 60
+const NOT_FOUND_POLL_STATUS = 'unavailable: campground not found (404)'
+
 function isDue(watch: WatchRow, now: Date, defaultInterval: number): boolean {
   if (watch.status !== 'active') return false
   if (!watch.lastPolledAt) return true
-  const interval = (watch.pollIntervalSeconds ?? defaultInterval) * 1000
+  const ordinary = watch.pollIntervalSeconds ?? defaultInterval
+  const interval =
+    (watch.lastPollStatus === NOT_FOUND_POLL_STATUS ? Math.max(ordinary, NOT_FOUND_RETRY_SECONDS) : ordinary) * 1000
   return now.getTime() - new Date(watch.lastPolledAt).getTime() >= interval
 }
 
@@ -135,7 +145,7 @@ const SUPPORTED_PLATFORMS = new Set(['recgov', 'reservecalifornia', 'flybook'])
 
 /** Human-readable poll status from the failing HTTP status (0 = network). */
 function pollErrorMessage(status: number | undefined): string {
-  if (status === 404) return 'unavailable: campground not found (404)'
+  if (status === 404) return NOT_FOUND_POLL_STATUS
   if (status === 403) return 'error: blocked by provider (403)'
   if (status && status >= 400) return `error: provider ${status}`
   return 'error: network unreachable'
