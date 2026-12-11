@@ -99,6 +99,40 @@ describe('providerRefusal', () => {
     })
   })
 
+  it('logs EVERY pause that starts, even when the alert is held back', () => {
+    const pauseLines = () =>
+      errorSpy.mock.calls.filter((call) => String(call[0]).includes('"msg":"upstream_refused_pausing"'))
+    noteProviderResult('recgov', { ok: false, status: 403 }, 'page', NOW, deps())
+    // A second pause, after the first has ended but inside the alert's quiet interval.
+    noteProviderResult('recgov', { ok: false, status: 429 }, 'watcher', NOW + PROVIDER_PAUSE_MS + 1, deps())
+    expect(alerts).toHaveLength(1)
+    expect(pauseLines()).toHaveLength(2)
+    // A refusal that lands while already paused is not a new pause.
+    noteProviderResult('recgov', { ok: false, status: 429 }, 'watcher', NOW + PROVIDER_PAUSE_MS + 2, deps())
+    expect(pauseLines()).toHaveLength(2)
+  })
+
+  it('an ordinary answer with a status restarts the count of silent failures', () => {
+    const silent = { ok: false, status: undefined }
+    for (let i = 0; i < SILENT_FAILURES_BEFORE_PAUSE - 1; i += 1) {
+      noteProviderResult('recgov', silent, 'watcher', NOW + i, deps())
+    }
+    noteProviderResult('recgov', { ok: false, status: 500 }, 'watcher', NOW + 5, deps())
+    noteProviderResult('recgov', silent, 'watcher', NOW + 6, deps())
+    expect(isProviderPaused('recgov', NOW + 7)).toBe(false)
+  })
+
+  it('starts the count of silent failures again after a pause', () => {
+    const silent = { ok: false, status: undefined }
+    for (let i = 0; i < SILENT_FAILURES_BEFORE_PAUSE; i += 1) {
+      noteProviderResult('recgov', silent, 'watcher', NOW + i, deps())
+    }
+    const after = NOW + PROVIDER_PAUSE_MS + 10
+    expect(isProviderPaused('recgov', after)).toBe(false)
+    noteProviderResult('recgov', silent, 'watcher', after, deps())
+    expect(isProviderPaused('recgov', after + 1)).toBe(false)
+  })
+
   it('survives an alert that throws', () => {
     const broken = { alert: async () => Promise.reject(new Error('pushover down')) }
     expect(() => noteProviderResult('recgov', { ok: false, status: 403 }, 'page', NOW, broken)).not.toThrow()

@@ -126,13 +126,13 @@ export async function fetchMonthAvailability(
 ): Promise<FetchAvailabilityResult> {
   const accountId = Number(facilityId)
   if (!Number.isInteger(accountId) || accountId <= 0) {
-    return { ok: false, status: 0, error: `invalid flybook accountId: ${facilityId}` }
+    return { ok: false, status: 0, noCall: true, error: `invalid flybook accountId: ${facilityId}` }
   }
   const { numberOfGuests = 1, perNightDelayMs = DEFAULT_PER_NIGHT_DELAY_MS, apiKey, ...fetchOpts } =
     options
   const key = resolveApiKey(accountId, apiKey)
   if (!key) {
-    return { ok: false, status: 0, error: `missing FLYBOOK_API_KEY_${accountId}` }
+    return { ok: false, status: 0, noCall: true, error: `missing FLYBOOK_API_KEY_${accountId}` }
   }
   const nights = daysInMonth(monthKey)
   const out: NormalizedAvailability = {}

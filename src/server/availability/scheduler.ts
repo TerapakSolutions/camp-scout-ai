@@ -200,12 +200,16 @@ export async function runOneTick(
 
     summary.fetches += 1
     const res = await fetchMonthFor(platform, facilityId, monthKey, options.fetchImpl)
-    noteProviderResult(
-      platform,
-      { ok: Boolean(res.ok && res.availability), status: res.status },
-      'watcher',
-      now().getTime(),
-    )
+    // Only a call that left this machine says anything about the booking site. An adapter that
+    // answered on its own (a bad id, a missing key) must not count toward a pause or an alert.
+    if (!res.noCall) {
+      noteProviderResult(
+        platform,
+        { ok: Boolean(res.ok && res.availability), status: res.status },
+        'watcher',
+        now().getTime(),
+      )
+    }
     if (!res.ok || !res.availability) {
       summary.fetchErrors += 1
       log('watch_fetch_error', { platform, facilityId, monthKey, status: res.status, error: res.error })
@@ -236,6 +240,7 @@ export async function runOneTick(
     summary.watchesPolled += 1
     let hadError = false
     let hadRealError = false
+    let fetchedAny = false
     let errorStatus: number | undefined
     const filters = parseFilters(w.siteFilters)
 
@@ -248,6 +253,7 @@ export async function runOneTick(
         if (r?.status) errorStatus = r.status
         continue
       }
+      fetchedAny = true
       const matches = diffAvailability(r.prev, r.fresh, {
         startDate: w.startDate < today ? today : w.startDate,
         endDate: w.endDate,
@@ -266,9 +272,13 @@ export async function runOneTick(
       }
     }
 
+    // A watch whose every month was skipped as paused was NOT polled. Leaving lastPolledAt alone
+    // keeps it due, so it is polled on the first tick after the pause ends, not a whole poll
+    // interval later.
+    const polled = fetchedAny || hadRealError || !hadError
     db.update(watches)
       .set({
-        lastPolledAt: nowDate.toISOString(),
+        ...(polled ? { lastPolledAt: nowDate.toISOString() } : {}),
         lastPollStatus: !hadError
           ? 'ok'
           : hadRealError

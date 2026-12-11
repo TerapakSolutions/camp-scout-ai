@@ -315,8 +315,11 @@ describe('GET /api/availability', () => {
         await get(other(i), { fetchImpl: upstream.impl, user: `user-${i}` })
       }
       // The shared budget is spent. This user is refused as busy many times...
+      // Asked 30 s later, so that a wrongly charged read would still be on the books when the
+      // shared budget returns at 60 s.
       for (let i = 0; i < USER_REQUESTS_PER_MINUTE + 5; i += 1) {
-        expect((await get(other(100 + i), { fetchImpl: upstream.impl, user: 'patient' })).status).toBe(503)
+        const r = await get(other(100 + i), { fetchImpl: upstream.impl, user: 'patient', now: NOW + 30_000 })
+        expect(r.status).toBe(503)
       }
       // ...and still has their whole allowance when the budget returns.
       for (let i = 0; i < USER_REQUESTS_PER_MINUTE; i += 1) {

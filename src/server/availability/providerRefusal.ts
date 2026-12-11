@@ -74,11 +74,11 @@ function pause(
   now: number,
   deps: ProviderRefusalDeps,
 ): void {
+  const alreadyPaused = now < state.pausedUntil
   state.pausedUntil = now + PROVIDER_PAUSE_MS
   state.silentFailures = 0
-  if (state.lastAlertAt !== null && now - state.lastAlertAt < ALERT_MIN_INTERVAL_MS) return
-  state.lastAlertAt = now
-
+  // Every pause that STARTS is logged, so the watcher never goes quiet without a record.
+  if (alreadyPaused) return
   console.error(
     JSON.stringify({
       scope: 'availability',
@@ -89,6 +89,9 @@ function pause(
       pauseMs: PROVIDER_PAUSE_MS,
     }),
   )
+  // Only the push to the owner is held back.
+  if (state.lastAlertAt !== null && now - state.lastAlertAt < ALERT_MIN_INTERVAL_MS) return
+  state.lastAlertAt = now
   const alert = deps.alert ?? configuredAlert
   if (!alert) return
   const name = PLATFORM_NAMES[platform] ?? platform
