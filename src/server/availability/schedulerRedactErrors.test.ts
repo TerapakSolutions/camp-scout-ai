@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { getDb, __resetDbForTests } from '../db/index.js'
 import { users, userSettings, watches } from '../db/schema.js'
 import { runOneTick } from './scheduler.js'
+import { __resetProviderRefusalForTests } from './providerRefusal.js'
 
 const PHONE = '+15550001111'
 const EMAIL = 'camper@example.com'
@@ -64,6 +65,8 @@ describe('watch_alerts_failed log redacts recipient contact details', () => {
   let prevPath: string | undefined
 
   beforeEach(() => {
+    // A refusal recorded by one test must not pause the next.
+    __resetProviderRefusalForTests()
     dir = mkdtempSync(join(tmpdir(), 'campscout-sched-redact-'))
     prevPath = process.env.DATABASE_PATH
     process.env.DATABASE_PATH = join(dir, 'sched.sqlite')

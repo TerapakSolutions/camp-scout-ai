@@ -26,6 +26,8 @@ const { handleSmsStatusRoute } = require('../src/server/notifications/smsStatusR
 const { handleWatchRoutes } = require('../src/server/api/watchRoute.ts')
 const { handleAvailabilityRoute } = require('../src/server/api/availabilityRoute.ts')
 const { startWatchScheduler } = require('../src/server/availability/scheduler.ts')
+const { setProviderRefusalAlert } = require('../src/server/availability/providerRefusal.ts')
+const { pushoverConfigured, sendPushover } = require('../src/server/notifications/pushoverSender.ts')
 const { getDb } = require('../src/server/db/index.ts')
 const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 
@@ -168,6 +170,11 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Camp Scout AI listening on http://0.0.0.0:${PORT}`)
+
+  // Tell the owner when a booking site refuses us. Unconfigured, a refusal is only logged.
+  if (pushoverConfigured()) {
+    setProviderRefusalAlert((message) => sendPushover(message, { title: 'Camp Scout: booking site refused us' }))
+  }
 
   // Availability watcher: only in prod (WATCHER_ENABLED), started AFTER the
   // HTTP server binds so the health check is never starved. In-process because

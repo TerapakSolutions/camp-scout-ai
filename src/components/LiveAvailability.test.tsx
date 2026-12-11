@@ -134,3 +134,25 @@ describe('LiveAvailability', () => {
     expect(screen.getAllByRole('link', { name: /Book site/ })).toHaveLength(11)
   })
 })
+
+describe('LiveAvailability layout', () => {
+  beforeEach(() => mockFetch.mockReset())
+
+  // Seen on prod 2026-12-11: "Show 52 more sites" ran straight into "See the full calendar…".
+  it('puts "show more" and the calendar link on separate lines', async () => {
+    const sites = Array.from({ length: 11 }, (_, i) => ({
+      siteId: String(i),
+      siteName: `S${i}`,
+      openDates: [`${thisMonth}-14`],
+      bookUrl: `https://www.recreation.gov/camping/campsites/${i}`,
+    }))
+    mockFetch.mockResolvedValue(availability({ sites, openSiteCount: 11 }))
+    render(<LiveAvailability source={source} />)
+
+    const more = await screen.findByRole('button', { name: 'Show 3 more sites' })
+    const calendar = screen.getByRole('link', { name: /full calendar on Recreation.gov/ })
+    expect(more.className.split(' ')).toContain('block')
+    expect(calendar.className.split(' ')).toContain('flex')
+    expect(calendar.className.split(' ')).not.toContain('inline-flex')
+  })
+})

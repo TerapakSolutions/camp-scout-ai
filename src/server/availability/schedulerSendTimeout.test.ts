@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { getDb, __resetDbForTests } from '../db/index.js'
 import { alertsSent, users, userSettings, watches } from '../db/schema.js'
 import { runOneTick } from './scheduler.js'
+import { __resetProviderRefusalForTests } from './providerRefusal.js'
 
 // Recreation.gov availability with one freshly freed site, so the tick dispatches an alert.
 function fakeRecGovFetch() {
@@ -41,6 +42,8 @@ describe('watch tick with a hung notification provider', () => {
   let prevPath: string | undefined
 
   beforeEach(() => {
+    // A refusal recorded by one test must not pause the next.
+    __resetProviderRefusalForTests()
     dir = mkdtempSync(join(tmpdir(), 'campscout-sched-timeout-'))
     prevPath = process.env.DATABASE_PATH
     process.env.DATABASE_PATH = join(dir, 'sched.sqlite')

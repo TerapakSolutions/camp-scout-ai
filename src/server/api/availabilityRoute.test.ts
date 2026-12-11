@@ -5,6 +5,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { signSession } from '../auth/jwt.js'
 import { SESSION_COOKIE } from '../auth/cookies.js'
 import {
+  __resetProviderRefusalForTests,
+  isProviderPaused,
+  noteProviderResult,
+} from '../availability/providerRefusal.js'
+import {
   CACHE_TTL_MS,
   FAILURE_TTL_MS,
   MAX_CACHE_ENTRIES,
@@ -90,6 +95,7 @@ describe('GET /api/availability', () => {
     prevSecret = process.env.SESSION_SECRET
     process.env.SESSION_SECRET = SECRET
     __resetAvailabilityRouteForTests()
+    __resetProviderRefusalForTests()
     errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
   })
 
@@ -288,6 +294,35 @@ describe('GET /api/availability', () => {
       const healthy = fakeFetch()
       expect((await get(other(21), { fetchImpl: healthy.impl, now: NOW + UPSTREAM_BLOCKED_PAUSE_MS })).status).toBe(200)
       expect(healthy.calls).toHaveLength(1)
+    })
+
+    it('shares the pause with the watcher: a refusal the watcher saw stops this route too', async () => {
+      noteProviderResult('recgov', { ok: false, status: 403 }, 'watcher', NOW, { alert: async () => {} })
+      const upstream = fakeFetch()
+      const r = await get(other(1), { fetchImpl: upstream.impl })
+      expect(r.status).toBe(503)
+      expect(upstream.calls).toHaveLength(0)
+    })
+
+    it('tells the watcher when this route is refused', async () => {
+      await get(other(1), { fetchImpl: fakeFetch(403, {}).impl })
+      expect(isProviderPaused('recgov', NOW + 1)).toBe(true)
+    })
+
+    it('does not spend a user read on a request refused as busy', async () => {
+      const upstream = fakeFetch()
+      for (let i = 0; i < UPSTREAM_CALLS_PER_MINUTE; i += 1) {
+        await get(other(i), { fetchImpl: upstream.impl, user: `user-${i}` })
+      }
+      // The shared budget is spent. This user is refused as busy many times...
+      for (let i = 0; i < USER_REQUESTS_PER_MINUTE + 5; i += 1) {
+        expect((await get(other(100 + i), { fetchImpl: upstream.impl, user: 'patient' })).status).toBe(503)
+      }
+      // ...and still has their whole allowance when the budget returns.
+      for (let i = 0; i < USER_REQUESTS_PER_MINUTE; i += 1) {
+        const r = await get(other(200 + i), { fetchImpl: upstream.impl, user: 'patient', now: NOW + 60_000 })
+        expect(r.status).toBe(200)
+      }
     })
 
     it('does not pause for an ordinary failure such as a 503 or a missing campground', async () => {
