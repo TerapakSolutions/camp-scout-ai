@@ -21,7 +21,7 @@ import { availabilitySnapshots, watches, type WatchRow } from '../db/schema.js'
 import { fetchMonthAvailability as fetchRecGovMonth } from './recGovAdapter.js'
 import { fetchMonthAvailability as fetchRcMonth } from './reserveCaliforniaAdapter.js'
 import { fetchMonthAvailability as fetchFlybookMonth } from './flybookAdapter.js'
-import { diffAvailability } from './diffEngine.js'
+import { diffAvailability, type WatchMatch } from './diffEngine.js'
 import type { FetchAvailabilityResult, NormalizedAvailability, SiteFilters } from './types.js'
 
 /** Availability fetcher per platform (both share the same result shape). */
@@ -141,6 +141,34 @@ function pollErrorMessage(status: number | undefined): string {
   return 'error: network unreachable'
 }
 
+/**
+ * Alerts found in a tick that had already sent its cap, held for the next ticks. A read replaces
+ * the stored snapshot, so a change is only ever found once: an alert that is not sent or held
+ * here is lost. Held in memory, so a restart drops them.
+ */
+const MAX_PENDING_WATCHES = 1_000
+const MAX_PENDING_MATCHES_PER_WATCH = 50
+const pendingAlerts = new Map<string, WatchMatch[]>()
+
+export function __resetPendingAlertsForTests(): void {
+  pendingAlerts.clear()
+}
+
+/** Watches with an alert waiting to be sent. */
+export function pendingAlertCount(): number {
+  return pendingAlerts.size
+}
+
+function holdAlert(watchId: string, matches: WatchMatch[]): void {
+  if (!pendingAlerts.has(watchId) && pendingAlerts.size >= MAX_PENDING_WATCHES) return
+  const held = pendingAlerts.get(watchId) ?? []
+  for (const match of matches) {
+    if (held.length >= MAX_PENDING_MATCHES_PER_WATCH) break
+    if (!held.some((h) => h.siteId === match.siteId && h.date === match.date)) held.push(match)
+  }
+  pendingAlerts.set(watchId, held)
+}
+
 /** One scheduler pass. Deterministic w.r.t. injected deps for tests. */
 export async function runOneTick(
   db: Db,
@@ -174,10 +202,67 @@ export async function runOneTick(
     }
   }
 
+  /** The watch as it is NOW, if it should still be alerted. A tick can run for minutes. */
+  const stillActive = (watchId: string): WatchRow | null => {
+    const current = db.select().from(watches).where(eq(watches.id, watchId)).get()
+    return current && current.status === 'active' ? current : null
+  }
+
+  /** Send now if this tick has room under its cap; otherwise hold for a later tick. */
+  const sendOrHold = async (watchId: string, matches: WatchMatch[]): Promise<void> => {
+    if (matches.length === 0) return
+    const current = stillActive(watchId)
+    if (!current) return
+    if (summary.alertsSent >= maxSmsPerTick) {
+      holdAlert(watchId, matches)
+      log('watch_sms_cap_reached', { watchId, cap: maxSmsPerTick, held: pendingAlerts.size })
+      return
+    }
+    const disp = await dispatchMatches(db, current, matches, options.dispatchDeps)
+    summary.alertsSent += disp.sent
+    if (disp.sent > 0) log('watch_alerts_sent', { watchId, count: disp.sent })
+    if (disp.failed > 0) {
+      log('watch_alerts_failed', { watchId, failed: disp.failed, errors: disp.errors })
+    }
+  }
+
+  /**
+   * Send alerts held from earlier ticks, oldest first, up to the cap. An alert is sent only if
+   * the watch is still active and the latest stored read still shows the night as available.
+   */
+  const sendHeldAlerts = async (): Promise<void> => {
+    for (const [watchId, held] of [...pendingAlerts]) {
+      if (summary.alertsSent >= maxSmsPerTick) return
+      pendingAlerts.delete(watchId)
+      const current = stillActive(watchId)
+      if (!current) continue
+      const stillOpen = held.filter((match) => {
+        if (match.date < today) return false
+        const row = db
+          .select()
+          .from(availabilitySnapshots)
+          .where(
+            eq(
+              availabilitySnapshots.snapshotKey,
+              snapshotKey(current.platform, current.facilityId, match.date.slice(0, 7)),
+            ),
+          )
+          .get()
+        if (!row) return false
+        const stored = JSON.parse(row.payload) as NormalizedAvailability
+        return stored[match.siteId]?.dates[match.date] === 'available'
+      })
+      await sendOrHold(watchId, stillOpen)
+    }
+  }
+
   const due = allWatches.filter(
     (w) => w.endDate >= today && isDue(w, nowDate, defaultInterval),
   )
-  if (due.length === 0) return summary
+  if (due.length === 0) {
+    await sendHeldAlerts()
+    return summary
+  }
 
   // Recreation.gov + ReserveCalifornia (per-platform adapters).
   const dueWatchable = due.filter((w) => SUPPORTED_PLATFORMS.has(w.platform))
@@ -314,17 +399,11 @@ export async function runOneTick(
       minNights: w.minNights,
       filters,
     })
-    if (matches.length > 0 && summary.alertsSent < maxSmsPerTick) {
-      const disp = await dispatchMatches(db, w, matches, options.dispatchDeps)
-      summary.alertsSent += disp.sent
-      if (disp.sent > 0) log('watch_alerts_sent', { watchId: w.id, count: disp.sent })
-      if (disp.failed > 0) {
-        log('watch_alerts_failed', { watchId: w.id, failed: disp.failed, errors: disp.errors })
-      }
-    } else if (matches.length > 0) {
-      log('watch_sms_cap_reached', { watchId: w.id, cap: maxSmsPerTick })
-    }
+    await sendOrHold(w.id, matches)
   }
+
+  // Held alerts go first: they have waited longest. They are checked against this tick's reads.
+  await sendHeldAlerts()
 
   // Diff + dispatch per watch.
   for (const w of scheduled) {
