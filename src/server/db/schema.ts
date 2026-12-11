@@ -65,7 +65,9 @@ export const watches = sqliteTable('watches', {
   status: text('status').notNull().default('active'), // active | paused | expired
   pollIntervalSeconds: integer('poll_interval_seconds'), // null -> global default
   lastPolledAt: text('last_polled_at'),
-  lastPollStatus: text('last_poll_status'), // 'ok' | 'error: ...' (for the UI)
+  // 'ok' | 'error: ...' | 'unavailable: ...'. Shown in the UI, and READ BY THE WATCHER: the
+  // scheduler's isDue() slows a watch whose value is its not-found status. Change the wording there.
+  lastPollStatus: text('last_poll_status'),
   createdAt: text('created_at').notNull().default(nowDefault),
 })
 
