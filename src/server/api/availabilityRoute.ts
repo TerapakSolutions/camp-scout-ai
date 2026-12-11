@@ -11,8 +11,9 @@
  *  - an answer is kept per (platform, facility, month) for CACHE_TTL_MS and shared by every user;
  *  - concurrent requests for the same key share one in-flight call;
  *  - ONE budget, UPSTREAM_CALLS_PER_MINUTE, covers every call this route makes, whoever asks;
- *  - after the booking site refuses us (403 or 429), the route makes no call at all for
- *    UPSTREAM_BLOCKED_PAUSE_MS;
+ *  - after the booking site refuses us, the route makes no call at all for
+ *    UPSTREAM_BLOCKED_PAUSE_MS. That pause is SHARED with the watcher (providerRefusal.ts): a
+ *    refusal seen by either stops both;
  *  - each user may cause USER_REQUESTS_PER_MINUTE uncached reads per minute. Cached answers are free.
  *
  * Small in memory: the cache holds the SUMMARY (at most DEFAULT_MAX_SITES sites), never the booking
@@ -27,6 +28,7 @@ import {
   fetchMonthAvailability as fetchRecGovMonth,
 } from '../availability/recGovAdapter.js'
 import { summarizeAvailability, type AvailabilitySummary } from '../availability/availabilitySummary.js'
+import { PROVIDER_PAUSE_MS, isProviderPaused, noteProviderResult } from '../availability/providerRefusal.js'
 import type { FetchAvailabilityResult } from '../availability/types.js'
 
 export interface AvailabilityRouteDeps {
@@ -45,8 +47,8 @@ export const MAX_MONTHS_AHEAD = 12
 export const USER_REQUESTS_PER_MINUTE = 10
 /** Calls this route may make to the booking site per minute, across all users. */
 export const UPSTREAM_CALLS_PER_MINUTE = 20
-/** How long the route stops calling after the booking site answers 403 or 429. */
-export const UPSTREAM_BLOCKED_PAUSE_MS = 10 * 60_000
+/** How long the route (and the watcher) stops calling after the booking site refuses us. */
+export const UPSTREAM_BLOCKED_PAUSE_MS = PROVIDER_PAUSE_MS
 const MAX_TRACKED_USERS = 5_000
 /** The booking platforms count their days in Pacific time; so does "tonight". */
 const TIME_ZONE = 'America/Los_Angeles'
@@ -87,13 +89,11 @@ interface CacheEntry {
 const cache = new Map<string, CacheEntry>()
 const userWindows = new Map<string, { count: number; resetAt: number }>()
 let upstreamWindow = { count: 0, resetAt: 0 }
-let upstreamPausedUntil = 0
 
 export function __resetAvailabilityRouteForTests(): void {
   cache.clear()
   userWindows.clear()
   upstreamWindow = { count: 0, resetAt: 0 }
-  upstreamPausedUntil = 0
 }
 
 export function getAvailabilityCacheSize(): number {
@@ -155,13 +155,11 @@ function fetchUpstream(
   return fetchRecGovMonth(facilityId, month, { fetchImpl })
 }
 
-/** Spend one call from the shared budget. False when the budget is spent or we are paused. */
-function takeUpstreamCall(now: number): boolean {
-  if (now < upstreamPausedUntil) return false
+/** True when a call may go out now: the platform is not paused and the shared budget has room. */
+function upstreamAvailable(platform: LivePlatform, now: number): boolean {
+  if (isProviderPaused(platform, now)) return false
   if (now >= upstreamWindow.resetAt) upstreamWindow = { count: 0, resetAt: now + 60_000 }
-  if (upstreamWindow.count >= UPSTREAM_CALLS_PER_MINUTE) return false
-  upstreamWindow.count += 1
-  return true
+  return upstreamWindow.count < UPSTREAM_CALLS_PER_MINUTE
 }
 
 function cachedEntry(key: string, today: string, now: number): CacheEntry | null {
@@ -169,7 +167,7 @@ function cachedEntry(key: string, today: string, now: number): CacheEntry | null
   return hit && now < hit.expiresAt && hit.today === today ? hit : null
 }
 
-/** Start one read of the booking site and cache its summary. The caller has taken a budget call. */
+/** Start one read of the booking site and cache its summary. Spends one call from the budget. */
 function startRead(
   key: string,
   platform: LivePlatform,
@@ -185,6 +183,7 @@ function startRead(
   // Still full: drop the oldest (Map keeps insertion order). Anyone awaiting it keeps its promise.
   while (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value as string)
 
+  upstreamWindow.count += 1
   const entry: CacheEntry = {
     expiresAt: now + CACHE_TTL_MS,
     today,
@@ -205,19 +204,9 @@ function startRead(
           // Timed from when the failure ARRIVED: a call that took 20 s to fail is still remembered
           // for the full window.
           entry.expiresAt = settledAt + FAILURE_TTL_MS
-          if (upstream.status === 403 || upstream.status === 429) {
-            upstreamPausedUntil = settledAt + UPSTREAM_BLOCKED_PAUSE_MS
-            console.error(
-              JSON.stringify({
-                scope: 'availability',
-                msg: 'upstream_refused_pausing',
-                platform,
-                status: upstream.status,
-                pauseMs: UPSTREAM_BLOCKED_PAUSE_MS,
-              }),
-            )
-          }
         }
+        // Tell the watcher too: one refusal stops every caller of this booking site.
+        noteProviderResult(platform, { ok: settled.ok, status: upstream.status }, 'page', settledAt)
         entry.settled = settled
         return settled
       }),
@@ -285,15 +274,16 @@ export async function handleAvailabilityRoute(
   let entry = cachedEntry(key, today, now)
   if (!entry) {
     // Only an uncached read costs anything, so only that is limited.
-    if (overUserLimit(user.uid, now)) {
-      sendJson(res, 429, { error: 'Too many requests. Please try again in a minute.', code: 'rate_limited' })
-      return true
-    }
-    if (!takeUpstreamCall(now)) {
+    // Checked before the user's own limit: a request we refuse as busy costs the user nothing.
+    if (!upstreamAvailable(platform, now)) {
       sendJson(res, 503, {
         error: 'Live availability is busy right now. Please try again in a few minutes.',
         code: 'busy',
       })
+      return true
+    }
+    if (overUserLimit(user.uid, now)) {
+      sendJson(res, 429, { error: 'Too many requests. Please try again in a minute.', code: 'rate_limited' })
       return true
     }
     entry = startRead(key, platform, facilityId, month, today, now, clock, deps)

@@ -25,6 +25,8 @@ export interface FetchAvailabilityResult {
   status?: number
   availability?: NormalizedAvailability
   error?: string
+  /** True when the adapter answered WITHOUT calling the booking site (bad id, missing key). */
+  noCall?: boolean
 }
 
 /** Optional per-watch site filters (stored as JSON on the watch row). */

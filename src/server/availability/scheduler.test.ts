@@ -14,6 +14,7 @@ import {
 } from '../db/schema.js'
 import { eq } from 'drizzle-orm'
 import { runOneTick } from './scheduler.js'
+import { __resetProviderRefusalForTests } from './providerRefusal.js'
 
 // A fake recreation.gov response: site "1" has 2026-08-10 available.
 function fakeRecGovFetch(status: Record<string, string>) {
@@ -34,6 +35,8 @@ describe('watch scheduler (end-to-end tick)', () => {
   const now = () => new Date('2026-07-20T12:00:00Z')
 
   beforeEach(() => {
+    // A refusal recorded by one test must not pause the next.
+    __resetProviderRefusalForTests()
     dir = mkdtempSync(join(tmpdir(), 'campscout-sched-'))
     prevPath = process.env.DATABASE_PATH
     process.env.DATABASE_PATH = join(dir, 'sched.sqlite')

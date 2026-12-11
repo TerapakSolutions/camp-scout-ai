@@ -207,7 +207,7 @@ export default function LiveAvailability({ source, onWatch }: Props) {
             <button
               type="button"
               onClick={() => setShowAllSites(true)}
-              className="text-sm font-medium text-green-700 underline hover:text-green-900"
+              className="block text-sm font-medium text-green-700 underline hover:text-green-900"
             >
               Show {data.sites.length - SITES_SHOWN} more sites
             </button>
@@ -225,7 +225,7 @@ export default function LiveAvailability({ source, onWatch }: Props) {
           href={data.campgroundUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center text-sm text-green-700 hover:text-green-900"
+          className="mt-3 flex w-fit items-center text-sm text-green-700 hover:text-green-900"
         >
           See the full calendar on {source.platformName}
           <FiExternalLink className="ml-1" size={14} />

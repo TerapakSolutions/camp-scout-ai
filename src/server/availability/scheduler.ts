@@ -37,6 +37,10 @@ function fetchMonthFor(
   return fetchRecGovMonth(facilityId, monthKey, opts)
 }
 import { dispatchMatches, type DispatchDeps } from '../notifications/notifyDispatcher.js'
+import { isProviderPaused, noteProviderResult } from './providerRefusal.js'
+
+/** Shown on a watch that was skipped because its booking site refused us. */
+export const PAUSED_POLL_STATUS = 'paused: the booking site refused us; retrying soon'
 
 export interface SchedulerOptions {
   tickMs?: number
@@ -169,10 +173,18 @@ export async function runOneTick(
       prev: NormalizedAvailability | null
       fresh: NormalizedAvailability | null
       status?: number
+      /** Not fetched: the booking site refused us and we are staying away. */
+      paused?: boolean
     }
   >()
   let first = true
   for (const { platform, facilityId, monthKey } of needed.values()) {
+    // The booking site refused us (this tick, an earlier one, or the campground page): make no
+    // call at all. Shared with the availability route, which reads from the same address.
+    if (isProviderPaused(platform, now().getTime())) {
+      results.set(snapshotKey(platform, facilityId, monthKey), { prev: null, fresh: null, paused: true })
+      continue
+    }
     if (!first) await sleep(spacing + Math.floor(Math.random() * spacing * 0.4))
     first = false
 
@@ -188,6 +200,16 @@ export async function runOneTick(
 
     summary.fetches += 1
     const res = await fetchMonthFor(platform, facilityId, monthKey, options.fetchImpl)
+    // Only a call that left this machine says anything about the booking site. An adapter that
+    // answered on its own (a bad id, a missing key) must not count toward a pause or an alert.
+    if (!res.noCall) {
+      noteProviderResult(
+        platform,
+        { ok: Boolean(res.ok && res.availability), status: res.status },
+        'watcher',
+        now().getTime(),
+      )
+    }
     if (!res.ok || !res.availability) {
       summary.fetchErrors += 1
       log('watch_fetch_error', { platform, facilityId, monthKey, status: res.status, error: res.error })
@@ -217,6 +239,8 @@ export async function runOneTick(
   for (const w of dueWatchable) {
     summary.watchesPolled += 1
     let hadError = false
+    let hadRealError = false
+    let fetchedAny = false
     let errorStatus: number | undefined
     const filters = parseFilters(w.siteFilters)
 
@@ -225,9 +249,11 @@ export async function runOneTick(
       const r = results.get(snapshotKey(w.platform, w.facilityId, monthKey))
       if (!r || r.fresh === null) {
         hadError = true
+        if (!r?.paused) hadRealError = true
         if (r?.status) errorStatus = r.status
         continue
       }
+      fetchedAny = true
       const matches = diffAvailability(r.prev, r.fresh, {
         startDate: w.startDate < today ? today : w.startDate,
         endDate: w.endDate,
@@ -246,10 +272,18 @@ export async function runOneTick(
       }
     }
 
+    // A watch whose every month was skipped as paused was NOT polled. Leaving lastPolledAt alone
+    // keeps it due, so it is polled on the first tick after the pause ends, not a whole poll
+    // interval later.
+    const polled = fetchedAny || hadRealError || !hadError
     db.update(watches)
       .set({
-        lastPolledAt: nowDate.toISOString(),
-        lastPollStatus: hadError ? pollErrorMessage(errorStatus) : 'ok',
+        ...(polled ? { lastPolledAt: nowDate.toISOString() } : {}),
+        lastPollStatus: !hadError
+          ? 'ok'
+          : hadRealError
+            ? pollErrorMessage(errorStatus)
+            : PAUSED_POLL_STATUS,
       })
       .where(eq(watches.id, w.id))
       .run()
