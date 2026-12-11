@@ -267,6 +267,17 @@ export async function handleWatchRoutes(
         // — otherwise the watch would error on every poll forever.
         const month = startDate.slice(0, 7)
         const clock = deps.now ?? Date.now
+        // The shape of the id is checked here, with no call, so that it holds even while the
+        // booking site is paused and the check below is skipped.
+        const idLooksValid =
+          platform === 'flybook' ? /^[1-9]\d{0,11}$/.test(facilityId) : /^\d{1,12}$/.test(facilityId)
+        if (!idLooksValid) {
+          sendJson(res, 400, {
+            error:
+              "This campground doesn't have an availability feed we can watch. Check the ID/link — it may be first-come/permit-only.",
+          })
+          return true
+        }
         if (overCreateCheckLimit(userId, clock())) {
           sendJson(res, 429, {
             error: 'Too many new watches at once. Please try again in a minute.',

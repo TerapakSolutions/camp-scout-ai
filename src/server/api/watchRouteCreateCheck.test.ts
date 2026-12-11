@@ -140,6 +140,37 @@ describe('the check of the booking site when a watch is created', () => {
       expect(r.status).toBe(201)
     })
 
+    it.each([
+      ['recgov', 'abc'],
+      ['recgov', '../../x?y=1'],
+      ['recgov', '9'.repeat(64)],
+      ['recgov', '12 34'],
+      ['flybook', 'not-a-number'],
+      ['flybook', '0'],
+      ['flybook', '-5'],
+      ['flybook', '1.5'],
+    ])('still rejects a malformed %s id (%s) while paused, with no call', async (platform, facilityId) => {
+      noteProviderResult(platform, { ok: false, status: 403 }, 'watcher', NOW, { alert: async () => {} })
+      const ok = upstream()
+      const r = await create(ok.impl, { platform, facilityId })
+      expect(r.status).toBe(400)
+      expect(ok.calls).toHaveLength(0)
+      expect(saved()).toHaveLength(0)
+    })
+
+    it.each([
+      ['recgov', 'abc'],
+      ['recgov', '9'.repeat(64)],
+      ['flybook', 'not-a-number'],
+    ])('rejects a malformed %s id (%s) when not paused, without spending a check', async (platform, facilityId) => {
+      const ok = upstream()
+      for (let i = 0; i < MAX_CREATE_CHECKS_PER_MINUTE + 2; i += 1) {
+        expect((await create(ok.impl, { platform, facilityId })).status).toBe(400)
+      }
+      expect(ok.calls).toHaveLength(0)
+      expect((await create(ok.impl)).status).toBe(201)
+    })
+
     it('tells the watcher and the page when the check itself is refused', async () => {
       const refusing = upstream(403)
       const r = await create(refusing.impl)
@@ -159,14 +190,12 @@ describe('the check of the booking site when a watch is created', () => {
 
     it('does not count a check that never left the machine', async () => {
       const ok = upstream()
-      // A Flybook account with no key, and a Recreation.gov id that is not a number.
+      // A Flybook account with no key.
       for (let i = 0; i < SILENT_FAILURES_BEFORE_PAUSE + 1; i += 1) {
         await create(ok.impl, { platform: 'flybook', facilityId: '12345' })
       }
-      await create(ok.impl, { facilityId: 'not-a-number' })
       expect(ok.calls).toHaveLength(0)
       expect(isProviderPaused('flybook', NOW + 1)).toBe(false)
-      expect(isProviderPaused('recgov', NOW + 1)).toBe(false)
     })
   })
 

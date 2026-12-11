@@ -187,8 +187,14 @@ export async function runOneTick(
   // whole or left whole: one that does not fit is not polled and not written to, so it is still
   // due and heads the queue on the next tick. The first watch is always taken.
   const maxFetches = options.maxFetchesPerTick ?? MAX_FETCHES_PER_TICK
-  const oldestFirst = [...dueWatchable].sort((a, b) =>
-    (a.lastPolledAt ?? '').localeCompare(b.lastPolledAt ?? ''),
+  // A watch that has never been polled queues by when it was created. Putting it ahead of
+  // everyone would let an account that keeps re-creating its watches take every turn.
+  const waitingSince = (w: WatchRow): number => Date.parse(w.lastPolledAt ?? w.createdAt) || 0
+  const oldestFirst = [...dueWatchable].sort((a, b) => waitingSince(a) - waitingSince(b))
+  // Which booking sites are paused is decided ONCE, here, and held for the whole tick. Their
+  // watches are planned at no cost, so they must not start calling if the pause ends mid-tick.
+  const pausedAtPlan = new Set(
+    [...SUPPORTED_PLATFORMS].filter((platform) => isProviderPaused(platform, nowDate.getTime())),
   )
   const needed = new Map<string, { platform: string; facilityId: string; monthKey: string }>()
   const scheduled: WatchRow[] = []
@@ -202,7 +208,7 @@ export async function runOneTick(
     // A paused booking site gets no call, so its months cost nothing. This matters: its watches
     // are never marked as polled, so they always sort first, and would otherwise use up the
     // budget on every tick while making no call at all.
-    const extra = isProviderPaused(w.platform, nowDate.getTime())
+    const extra = pausedAtPlan.has(w.platform)
       ? 0
       : new Set(
           months
@@ -242,7 +248,7 @@ export async function runOneTick(
   for (const { platform, facilityId, monthKey } of needed.values()) {
     // The booking site refused us (this tick, an earlier one, or the campground page): make no
     // call at all. Shared with the availability route, which reads from the same address.
-    if (isProviderPaused(platform, now().getTime())) {
+    if (pausedAtPlan.has(platform) || isProviderPaused(platform, now().getTime())) {
       results.set(snapshotKey(platform, facilityId, monthKey), { prev: null, fresh: null, paused: true })
       continue
     }
@@ -296,6 +302,30 @@ export async function runOneTick(
     results.set(key, { prev, fresh: res.availability })
   }
 
+  const diffAndDispatch = async (
+    w: WatchRow,
+    filters: SiteFilters | null,
+    prev: NormalizedAvailability | null,
+    fresh: NormalizedAvailability,
+  ): Promise<void> => {
+    const matches = diffAvailability(prev, fresh, {
+      startDate: w.startDate < today ? today : w.startDate,
+      endDate: w.endDate,
+      minNights: w.minNights,
+      filters,
+    })
+    if (matches.length > 0 && summary.alertsSent < maxSmsPerTick) {
+      const disp = await dispatchMatches(db, w, matches, options.dispatchDeps)
+      summary.alertsSent += disp.sent
+      if (disp.sent > 0) log('watch_alerts_sent', { watchId: w.id, count: disp.sent })
+      if (disp.failed > 0) {
+        log('watch_alerts_failed', { watchId: w.id, failed: disp.failed, errors: disp.errors })
+      }
+    } else if (matches.length > 0) {
+      log('watch_sms_cap_reached', { watchId: w.id, cap: maxSmsPerTick })
+    }
+  }
+
   // Diff + dispatch per watch.
   for (const w of scheduled) {
     summary.watchesPolled += 1
@@ -315,22 +345,7 @@ export async function runOneTick(
         continue
       }
       fetchedAny = true
-      const matches = diffAvailability(r.prev, r.fresh, {
-        startDate: w.startDate < today ? today : w.startDate,
-        endDate: w.endDate,
-        minNights: w.minNights,
-        filters,
-      })
-      if (matches.length > 0 && summary.alertsSent < maxSmsPerTick) {
-        const disp = await dispatchMatches(db, w, matches, options.dispatchDeps)
-        summary.alertsSent += disp.sent
-        if (disp.sent > 0) log('watch_alerts_sent', { watchId: w.id, count: disp.sent })
-        if (disp.failed > 0) {
-          log('watch_alerts_failed', { watchId: w.id, failed: disp.failed, errors: disp.errors })
-        }
-      } else if (matches.length > 0) {
-        log('watch_sms_cap_reached', { watchId: w.id, cap: maxSmsPerTick })
-      }
+      await diffAndDispatch(w, filters, r.prev, r.fresh)
     }
 
     // A watch whose every month was skipped as paused was NOT polled. Leaving lastPolledAt alone
@@ -348,6 +363,21 @@ export async function runOneTick(
       })
       .where(eq(watches.id, w.id))
       .run()
+  }
+
+  // Every other active watch that covers a month read in this tick is diffed against it too.
+  // The read replaced the stored snapshot, so a watch that is polled later (left for the next
+  // tick, or simply not due yet) would compare the new state with itself and never see the
+  // change. These watches are not polled: nothing is written on them.
+  const scheduledIds = new Set(scheduled.map((w) => w.id))
+  for (const w of allWatches) {
+    if (scheduledIds.has(w.id) || w.status !== 'active' || w.endDate < today) continue
+    if (!SUPPORTED_PLATFORMS.has(w.platform)) continue
+    const filters = parseFilters(w.siteFilters)
+    for (const monthKey of monthKeysBetween(w.startDate, w.endDate, today)) {
+      const r = results.get(snapshotKey(w.platform, w.facilityId, monthKey))
+      if (r?.fresh) await diffAndDispatch(w, filters, r.prev, r.fresh)
+    }
   }
 
   return summary
