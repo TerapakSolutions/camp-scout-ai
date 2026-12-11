@@ -18,7 +18,12 @@ import { and, desc, eq } from 'drizzle-orm'
 
 import { getDb } from '../db/index.js'
 import { alertsSent, userSettings, watches } from '../db/schema.js'
-import { checkCampgroundWatchable, parseRecGovCampgroundId } from '../availability/recGovAdapter.js'
+import {
+  checkCampgroundWatchable,
+  parseRecGovCampgroundId,
+  type WatchableCheck,
+} from '../availability/recGovAdapter.js'
+import { isProviderPaused, noteProviderResult } from '../availability/providerRefusal.js'
 import { checkFacilityWatchable } from '../availability/reserveCaliforniaAdapter.js'
 import { checkFacilityWatchable as checkFlybookWatchable } from '../availability/flybookAdapter.js'
 import { requireUser } from '../auth/authRoutes.js'
@@ -44,6 +49,33 @@ export const MAX_WATCH_MONTHS_AHEAD = 12
 export const MAX_CAMPGROUND_NAME_LENGTH = 200
 export const MAX_FACILITY_ID_LENGTH = 64
 export const MAX_MIN_NIGHTS = 30
+/**
+ * Creating a watch asks the booking site whether the campground can be watched. One account may
+ * cause this many of those checks a minute, whether or not a watch is saved.
+ */
+export const MAX_CREATE_CHECKS_PER_MINUTE = 10
+const MAX_TRACKED_USERS = 5_000
+
+const createChecks = new Map<string, { count: number; resetAt: number }>()
+
+export function __resetWatchRouteForTests(): void {
+  createChecks.clear()
+}
+
+/** Count one create-time check against the user. True when they are over the limit. */
+function overCreateCheckLimit(uid: string, now: number): boolean {
+  const window = createChecks.get(uid)
+  if (!window || now >= window.resetAt) {
+    if (createChecks.size >= MAX_TRACKED_USERS) {
+      for (const [key, value] of createChecks) if (now >= value.resetAt) createChecks.delete(key)
+      if (createChecks.size >= MAX_TRACKED_USERS) createChecks.clear()
+    }
+    createChecks.set(uid, { count: 1, resetAt: now + 60_000 })
+    return false
+  }
+  window.count += 1
+  return window.count > MAX_CREATE_CHECKS_PER_MINUTE
+}
 
 /** Milliseconds at UTC midnight for a real YYYY-MM-DD date, or null (2027-02-30 is not real). */
 function parseDay(value: string): number | null {
@@ -234,12 +266,32 @@ export async function handleWatchRoutes(
         // Validate the campground actually has an availability feed before saving
         // — otherwise the watch would error on every poll forever.
         const month = startDate.slice(0, 7)
-        const check =
-          platform === 'reservecalifornia'
+        const clock = deps.now ?? Date.now
+        if (overCreateCheckLimit(userId, clock())) {
+          sendJson(res, 429, {
+            error: 'Too many new watches at once. Please try again in a minute.',
+            code: 'rate_limited',
+          })
+          return true
+        }
+        // The booking site is refusing us (seen by the watcher, the campground page, or an earlier
+        // check): make no call. The watch is saved unchecked, as after any failed check, and the
+        // watcher reports on it once polling resumes.
+        const check: WatchableCheck = isProviderPaused(platform, clock())
+          ? { watchable: false, reason: 'probe_error', status: 0 }
+          : platform === 'reservecalifornia'
             ? await checkFacilityWatchable(facilityId, month, { fetchImpl: deps.fetchImpl })
             : platform === 'flybook'
               ? await checkFlybookWatchable(facilityId, month, { fetchImpl: deps.fetchImpl })
               : await checkCampgroundWatchable(facilityId, month, { fetchImpl: deps.fetchImpl })
+        // Share the outcome with the watcher and the page. Only an answer that carries an HTTP
+        // status is reported: status 0 also means "no call was made" (a bad id, a missing key),
+        // and that must never count toward a pause.
+        if (check.reason === 'ok') {
+          noteProviderResult(platform, { ok: true }, 'page', clock())
+        } else if (check.status > 0) {
+          noteProviderResult(platform, { ok: false, status: check.status }, 'page', clock())
+        }
         if (check.reason === 'not_found') {
           sendJson(res, 400, {
             error:

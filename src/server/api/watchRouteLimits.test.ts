@@ -16,6 +16,7 @@ import {
   MAX_MIN_NIGHTS,
   MAX_WATCH_MONTHS_AHEAD,
   MAX_WATCH_SPAN_DAYS,
+  __resetWatchRouteForTests,
   handleWatchRoutes,
 } from './watchRoute.js'
 
@@ -69,6 +70,8 @@ describe('limits on creating a watch', () => {
 
   beforeEach(() => {
     probes = 0
+    // This file's clock is fixed, so the per-minute allowance for create checks never refills.
+    __resetWatchRouteForTests()
     dir = mkdtempSync(join(tmpdir(), 'campscout-limits-'))
     prevPath = process.env.DATABASE_PATH
     prevSecret = process.env.SESSION_SECRET
@@ -167,11 +170,16 @@ describe('limits on creating a watch', () => {
     })
 
     it('holds the limit when many requests arrive at once', async () => {
-      // Every request passes the first count, then waits on the booking-site check together.
+      // Start with some watches already held, so that the per-minute allowance for create checks
+      // (which lets ten requests through) cannot be what holds the limit here.
+      const held = MAX_ACTIVE_WATCHES_PER_USER - 4
+      fill(USER, held)
+      // Every request that is let through passes the first count, then waits on the
+      // booking-site check together.
       const results = await Promise.all(
         Array.from({ length: MAX_ACTIVE_WATCHES_PER_USER + 15 }, (_, i) => create({ facilityId: String(5000 + i) })),
       )
-      expect(results.filter((r) => r.status === 201)).toHaveLength(MAX_ACTIVE_WATCHES_PER_USER)
+      expect(results.filter((r) => r.status === 201)).toHaveLength(4)
       expect(saved()).toHaveLength(MAX_ACTIVE_WATCHES_PER_USER)
     })
 

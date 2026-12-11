@@ -51,6 +51,8 @@ export interface SchedulerOptions {
   dispatchDeps?: DispatchDeps
   /** Backstop: max SMS-sending watches per tick (guards against any fan-out bug). */
   maxSmsPerTick?: number
+  /** Budget of booking-site calls for one tick (default MAX_FETCHES_PER_TICK). */
+  maxFetchesPerTick?: number
   logger?: (msg: string, extra?: Record<string, unknown>) => void
 }
 
@@ -59,7 +61,17 @@ export interface TickSummary {
   fetches: number
   fetchErrors: number
   alertsSent: number
+  /** Due watches left for the next tick because this tick's budget of calls was spent. */
+  watchesDeferred: number
 }
+
+/**
+ * The most calls one tick makes to the booking sites. Limits per account (watchRoute.ts) do not
+ * bound the total: enough accounts can ask for more than fits in one poll interval, and then
+ * every watch is polled late. At 2.5 s spacing plus jitter, 60 calls take about 3.5 minutes,
+ * inside the 5-minute interval. Watches that do not fit wait for the next tick and go first.
+ */
+export const MAX_FETCHES_PER_TICK = 60
 
 const DEFAULT_TICK_MS = 30_000
 const DEFAULT_POLL_INTERVAL_SECONDS = 300
@@ -142,7 +154,13 @@ export async function runOneTick(
     options.maxSmsPerTick ??
     (Number(process.env.WATCH_MAX_SMS_PER_TICK) || DEFAULT_MAX_SMS_PER_TICK)
   const log = options.logger ?? (() => {})
-  const summary: TickSummary = { watchesPolled: 0, fetches: 0, fetchErrors: 0, alertsSent: 0 }
+  const summary: TickSummary = {
+    watchesPolled: 0,
+    fetches: 0,
+    fetchErrors: 0,
+    alertsSent: 0,
+    watchesDeferred: 0,
+  }
 
   const nowDate = now()
   const today = nowDate.toISOString().slice(0, 10)
@@ -164,18 +182,39 @@ export async function runOneTick(
   // Recreation.gov + ReserveCalifornia (per-platform adapters).
   const dueWatchable = due.filter((w) => SUPPORTED_PLATFORMS.has(w.platform))
 
-  // Collect the unique (platform, facility, month) fetches across all due watches.
+  // Collect the unique (platform, facility, month) fetches, within this tick's budget of calls.
+  // The watch that has waited longest goes first (never polled first of all). A watch is taken
+  // whole or left whole: one that does not fit is not polled and not written to, so it is still
+  // due and heads the queue on the next tick. The first watch is always taken.
+  const maxFetches = options.maxFetchesPerTick ?? MAX_FETCHES_PER_TICK
+  const oldestFirst = [...dueWatchable].sort((a, b) =>
+    (a.lastPolledAt ?? '').localeCompare(b.lastPolledAt ?? ''),
+  )
   const needed = new Map<string, { platform: string; facilityId: string; monthKey: string }>()
-  for (const w of dueWatchable) {
-    for (const monthKey of monthKeysBetween(w.startDate, w.endDate, today)) {
-      // Skip months already fully in the past.
-      if (monthKey < today.slice(0, 7)) continue
+  const scheduled: WatchRow[] = []
+  for (const w of oldestFirst) {
+    // Skip months already fully in the past.
+    const months = monthKeysBetween(w.startDate, w.endDate, today).filter(
+      (monthKey) => monthKey >= today.slice(0, 7),
+    )
+    const extra = new Set(
+      months.map((monthKey) => snapshotKey(w.platform, w.facilityId, monthKey)).filter((key) => !needed.has(key)),
+    ).size
+    if (scheduled.length > 0 && needed.size + extra > maxFetches) {
+      summary.watchesDeferred += 1
+      continue
+    }
+    scheduled.push(w)
+    for (const monthKey of months) {
       needed.set(snapshotKey(w.platform, w.facilityId, monthKey), {
         platform: w.platform,
         facilityId: w.facilityId,
         monthKey,
       })
     }
+  }
+  if (summary.watchesDeferred > 0) {
+    log('watch_tick_budget_reached', { budget: maxFetches, deferred: summary.watchesDeferred })
   }
 
   // Polite serial fetch. results: key -> { prev, fresh } (fresh null on error).
@@ -248,7 +287,7 @@ export async function runOneTick(
   }
 
   // Diff + dispatch per watch.
-  for (const w of dueWatchable) {
+  for (const w of scheduled) {
     summary.watchesPolled += 1
     let hadError = false
     let hadRealError = false
