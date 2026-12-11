@@ -95,6 +95,8 @@ function lastAllowedEndDay(now: number): string {
 /** undefined = not given; null = given and not acceptable. */
 function parseMinNights(raw: unknown): number | null | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined
+  // Number() alone accepts true, "0x10" and [3]. Only a number or plain digits is a night count.
+  if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d{1,3}$/.test(raw))) return null
   const value = Number(raw)
   return Number.isInteger(value) && value >= 1 && value <= MAX_MIN_NIGHTS ? value : null
 }
