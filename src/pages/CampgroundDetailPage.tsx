@@ -8,6 +8,8 @@ import { flybookConfigForCampground } from '../data/flybookCampgrounds.js'
 import { fetchCampgroundPhoto, type CampgroundPhoto } from '../api/campgroundMediaClient.js'
 import WatchCreateForm from '../components/WatchCreateForm.js'
 import AvailabilityNotice from '../components/AvailabilityNotice'
+import LiveAvailability from '../components/LiveAvailability.js'
+import { liveAvailabilitySource } from '../utils/liveAvailability.js'
 import CampgroundAiSummary from '../components/CampgroundAiSummary'
 import CampgroundImage from '../components/CampgroundImage'
 import { getCampgroundById, getPrimaryImage, getBrandPlaceholder } from '../data/campgroundData'
@@ -200,6 +202,7 @@ export default function CampgroundDetailPage() {
     )
   }
 
+  const liveSource = liveAvailabilitySource(campground)
   const curatedImage = getPrimaryImage(campground)
   const primaryImage = curatedImageFailed ? officialPhoto : (curatedImage ?? officialPhoto)
   const brandPlaceholder = getBrandPlaceholder(campground)
@@ -219,7 +222,22 @@ export default function CampgroundDetailPage() {
         </p>
       </header>
 
-      <AvailabilityNotice />
+      {liveSource && isAuthenticated && isApiAvailable() ? (
+        <LiveAvailability
+          source={liveSource}
+          onWatch={() => {
+            setShowWatch(true)
+            document.getElementById('watch-for-cancellations')?.scrollIntoView({ behavior: 'smooth' })
+          }}
+        />
+      ) : liveSource ? (
+        <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-2">
+          <h3 className="text-lg font-medium text-gray-900">Live availability</h3>
+          <SignInPrompt action="see open nights and book a site" />
+        </section>
+      ) : (
+        <AvailabilityNotice campground={campground} />
+      )}
 
       {(!hasKnowledge || !isAuthenticated) && (
         <CampgroundImage
@@ -303,7 +321,7 @@ export default function CampgroundDetailPage() {
       )}
 
       {isAuthenticated && isApiAvailable() && (isWatchable(campground.reservationUrl) || flybookWatch) && (
-        <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-3">
+        <section id="watch-for-cancellations" className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-3">
           <h3 className="text-lg font-medium text-gray-900">Watch for cancellations</h3>
           {watchCreated ? (
             <p className="text-sm text-green-700">

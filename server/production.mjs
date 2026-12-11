@@ -24,6 +24,7 @@ const { handleAuthRoutes } = require('../src/server/auth/authRoutes.ts')
 const { handleCampgroundMediaRoutes } = require('../src/server/campgrounds/campgroundMediaRoute.ts')
 const { handleSmsStatusRoute } = require('../src/server/notifications/smsStatusRoute.ts')
 const { handleWatchRoutes } = require('../src/server/api/watchRoute.ts')
+const { handleAvailabilityRoute } = require('../src/server/api/availabilityRoute.ts')
 const { startWatchScheduler } = require('../src/server/availability/scheduler.ts')
 const { getDb } = require('../src/server/db/index.ts')
 const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
@@ -148,6 +149,11 @@ const server = createServer(async (req, res) => {
 
   // Availability-watch API (per-user session auth + lazy DB inside).
   if (await handleWatchRoutes(req, res)) {
+    return
+  }
+
+  // Live availability for a campground page (signed-in users; cached per campground-month).
+  if (await handleAvailabilityRoute(req, res)) {
     return
   }
 

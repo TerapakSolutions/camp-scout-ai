@@ -17,6 +17,12 @@ jest.mock('../api/summaryClient.js', () => ({
 
 import { postSummary } from '../api/summaryClient.js'
 
+jest.mock('../api/availabilityClient.js', () => ({
+  fetchAvailability: jest.fn(),
+}))
+
+import { fetchAvailability } from '../api/availabilityClient.js'
+
 const summarySuccessPayload = {
   status: 'success',
   sections: {
@@ -70,6 +76,30 @@ describe('CampgroundDetailPage', () => {
       apiToken: 'test-token',
       user: { email: 'camper@example.com' },
     }
+    fetchAvailability.mockReset()
+    fetchAvailability.mockImplementation((platform, facilityId, month) =>
+      Promise.resolve({
+        platform,
+        facilityId,
+        month,
+        fetchedAt: '2026-12-11T17:00:00.000Z',
+        campgroundUrl: `https://www.recreation.gov/camping/campgrounds/${facilityId}/availability`,
+        totalSites: 237,
+        openSiteCount: 1,
+        hasDates: true,
+        truncated: false,
+        nights: [{ date: `${month}-14`, openSites: 1 }],
+        sites: [
+          {
+            siteId: '100',
+            siteName: '044',
+            loop: 'Upper Pines',
+            openDates: [`${month}-14`],
+            bookUrl: 'https://www.recreation.gov/camping/campsites/100',
+          },
+        ],
+      }),
+    )
     postSummary.mockImplementation(({ campgroundId }) =>
       Promise.resolve({
         ...summarySuccessPayload,
@@ -95,7 +125,9 @@ describe('CampgroundDetailPage', () => {
     renderDetail(sparseCampground.id)
 
     expect(screen.getByText(sparseCampground.name)).toBeInTheDocument()
-    expect(screen.getByText('Availability not connected')).toBeInTheDocument()
+    // A California state park: we cannot read ReserveCalifornia, and the page says so.
+    expect(screen.getByText('Live availability is not available here yet')).toBeInTheDocument()
+    expect(fetchAvailability).not.toHaveBeenCalled()
     // No curated image + a known operator (state park) → branded placeholder banner.
     expect(screen.getByText('California State Parks')).toBeInTheDocument()
 
@@ -145,6 +177,30 @@ describe('CampgroundDetailPage', () => {
       'href',
       primaryImage.sourceUrl,
     )
+  })
+
+  it('shows live availability for Upper Pines, read from its own Recreation.gov facility', async () => {
+    renderDetail('yosemite-upper-pines')
+
+    expect(await screen.findByRole('link', { name: /Book site 044/ })).toHaveAttribute(
+      'href',
+      'https://www.recreation.gov/camping/campsites/100',
+    )
+    // 232447 is Upper Pines. 232449, which this entry used to carry, is North Pines.
+    expect(fetchAvailability).toHaveBeenCalledWith('recgov', '232447', expect.stringMatching(/^\d{4}-\d{2}$/), expect.anything())
+    expect(screen.getByText(/1 of 237 sites/)).toBeInTheDocument()
+    expect(screen.queryByText(/not connected/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('Live availability is not available here yet')).not.toBeInTheDocument()
+  })
+
+  it('signed out, offers sign-in for live availability and calls nothing', async () => {
+    delete window.__CAMP_SCOUT_RUNTIME__
+    renderDetail('yosemite-upper-pines')
+
+    expect(await screen.findByRole('heading', { name: 'Live availability' })).toBeInTheDocument()
+    expect(screen.getByText(/Sign in to see open nights and book a site/)).toBeInTheDocument()
+    expect(fetchAvailability).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: /Book site/ })).not.toBeInTheDocument()
   })
 
   it('shows not found for unknown id', async () => {

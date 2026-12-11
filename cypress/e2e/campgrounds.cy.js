@@ -1,8 +1,10 @@
+/* global cy */
 describe('Campgrounds Page', () => {
   it('loads and displays real seed campgrounds', () => {
     cy.visit('/campgrounds')
     cy.contains('Browse Campgrounds')
-    cy.contains('Availability not connected')
+    cy.contains('Live availability for Recreation.gov campgrounds')
+    cy.contains('Availability not connected').should('not.exist')
     cy.contains('Eagle Point Campground')
   })
 
@@ -16,7 +18,8 @@ describe('Campgrounds Page', () => {
     cy.visit('/campgrounds')
     cy.contains('View details →').first().click()
     cy.url().should('match', /\/campgrounds\//)
-    cy.contains('Availability not connected')
+    // The first card is a California state park, which we cannot read.
+    cy.contains('Live availability is not available here yet')
     cy.contains('View official info')
     cy.contains('Reservation portal')
   })

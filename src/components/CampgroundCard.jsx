@@ -28,7 +28,7 @@ export default function CampgroundCard({ campground }) {
               </span>
             )}
           </div>
-          <AvailabilityNotice compact />
+          <AvailabilityNotice campground={campground} compact />
         </div>
 
         <p className="text-sm text-gray-600 line-clamp-2">{campground.notes}</p>

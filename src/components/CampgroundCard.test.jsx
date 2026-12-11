@@ -15,10 +15,23 @@ describe('CampgroundCard', () => {
 
     expect(screen.getByText(campground.name)).toBeInTheDocument()
     expect(screen.getByText(campground.region)).toBeInTheDocument()
-    expect(screen.getByText('Availability not connected')).toBeInTheDocument()
+    // campgrounds[0] is a California state park, which we cannot read.
+    expect(screen.getByText('Check official site')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /official source/i })).toHaveAttribute(
       'href',
       campground.sourceUrl
     )
+  })
+
+  it('marks a Recreation.gov campground as having live availability', () => {
+    const upperPines = campgrounds.find((c) => c.id === 'yosemite-upper-pines')
+    render(
+      <MemoryRouter>
+        <CampgroundCard campground={upperPines} />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Live availability')).toBeInTheDocument()
+    expect(screen.queryByText(/not connected/i)).not.toBeInTheDocument()
   })
 })
