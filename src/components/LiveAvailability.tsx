@@ -10,9 +10,14 @@ const SITES_SHOWN = 8
 
 /** 'YYYY-MM' for now, in Pacific time (the booking platforms' day). */
 export function currentMonthKey(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit' })
-    .format(now)
-    .slice(0, 7)
+  // formatToParts, not a formatted string: the order and separators of a formatted date vary by browser.
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(now)
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+  return `${part('year')}-${part('month')}`
 }
 
 export function addMonths(monthKey: string, months: number): string {

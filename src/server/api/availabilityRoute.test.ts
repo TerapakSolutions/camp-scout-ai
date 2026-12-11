@@ -8,8 +8,11 @@ import {
   CACHE_TTL_MS,
   FAILURE_TTL_MS,
   MAX_CACHE_ENTRIES,
+  UPSTREAM_BLOCKED_PAUSE_MS,
+  UPSTREAM_CALLS_PER_MINUTE,
   USER_REQUESTS_PER_MINUTE,
   __resetAvailabilityRouteForTests,
+  getAvailabilityCacheBytes,
   getAvailabilityCacheSize,
   handleAvailabilityRoute,
 } from './availabilityRoute.js'
@@ -50,7 +53,7 @@ function fakeFetch(status = 200, json: unknown = upperPines) {
 
 async function get(
   url: string,
-  opts: { user?: string | null; fetchImpl?: typeof fetch; now?: number; method?: string } = {},
+  opts: { user?: string | null; fetchImpl?: typeof fetch; now?: number; clock?: () => number; method?: string } = {},
 ) {
   const state = { status: 0, body: '', headers: {} as Record<string, string> }
   const res = {
@@ -72,7 +75,7 @@ async function get(
     : {}
   const handled = await handleAvailabilityRoute(req, res, {
     fetchImpl: opts.fetchImpl ?? fakeFetch().impl,
-    now: () => opts.now ?? NOW,
+    now: opts.clock ?? (() => opts.now ?? NOW),
   })
   return { handled, status: state.status, headers: state.headers, json: state.body ? JSON.parse(state.body) : null }
 }
@@ -220,25 +223,152 @@ describe('GET /api/availability', () => {
       expect(up.calls).toHaveLength(1)
     })
 
-    it('limits each user per minute, and not other users', async () => {
+    const other = (i: number, month = '2026-12') => `/api/availability?facilityId=${1000 + i}&month=${month}`
+
+    it('limits how many campgrounds one user can make it read per minute, and not other users', async () => {
       const upstream = fakeFetch()
+      // The per-user allowance is below the shared budget, so only the user limit is in play.
+      expect(USER_REQUESTS_PER_MINUTE).toBeLessThan(UPSTREAM_CALLS_PER_MINUTE)
       for (let i = 0; i < USER_REQUESTS_PER_MINUTE; i += 1) {
-        expect((await get(URL_OK, { fetchImpl: upstream.impl })).status).toBe(200)
+        expect((await get(other(i), { fetchImpl: upstream.impl })).status).toBe(200)
       }
-      expect((await get(URL_OK, { fetchImpl: upstream.impl })).status).toBe(429)
-      expect((await get(URL_OK, { fetchImpl: upstream.impl, user: 'user-b' })).status).toBe(200)
-      expect((await get(URL_OK, { fetchImpl: upstream.impl, now: NOW + 60_000 })).status).toBe(200)
+      const refused = await get(other(999), { fetchImpl: upstream.impl })
+      expect(refused.status).toBe(429)
+      expect(refused.json.code).toBe('rate_limited')
+      expect(upstream.calls).toHaveLength(USER_REQUESTS_PER_MINUTE)
+      expect((await get(other(998), { fetchImpl: upstream.impl, user: 'user-b' })).status).toBe(200)
+      expect((await get(other(997), { fetchImpl: upstream.impl, now: NOW + 60_000 })).status).toBe(200)
     })
 
-    it('does not let the cache grow without limit', async () => {
+    it('does not count an answer served from the cache against the user', async () => {
       const upstream = fakeFetch()
-      for (let i = 0; i < MAX_CACHE_ENTRIES + 20; i += 1) {
-        await get(`/api/availability?facilityId=${1000 + i}&month=2026-12`, {
-          fetchImpl: upstream.impl,
-          user: `user-${i}`,
-        })
+      for (let i = 0; i < USER_REQUESTS_PER_MINUTE * 3; i += 1) {
+        expect((await get(URL_OK, { fetchImpl: upstream.impl })).status).toBe(200)
       }
-      expect(getAvailabilityCacheSize()).toBeLessThanOrEqual(MAX_CACHE_ENTRIES)
+      expect(upstream.calls).toHaveLength(1)
+    })
+
+    it('has ONE budget for calls to the booking site, shared by every user', async () => {
+      const upstream = fakeFetch()
+      // Many accounts, each well inside its own allowance, each asking for a different campground.
+      const statuses: number[] = []
+      for (let i = 0; i < UPSTREAM_CALLS_PER_MINUTE + 15; i += 1) {
+        statuses.push((await get(other(i), { fetchImpl: upstream.impl, user: `user-${i}` })).status)
+      }
+      expect(upstream.calls).toHaveLength(UPSTREAM_CALLS_PER_MINUTE)
+      expect(statuses.filter((s) => s === 200)).toHaveLength(UPSTREAM_CALLS_PER_MINUTE)
+      expect(statuses.filter((s) => s === 503)).toHaveLength(15)
+    })
+
+    it('still serves cached campgrounds when the shared budget is spent, and recovers a minute later', async () => {
+      const upstream = fakeFetch()
+      await get(URL_OK, { fetchImpl: upstream.impl })
+      for (let i = 0; i < UPSTREAM_CALLS_PER_MINUTE; i += 1) {
+        await get(other(i), { fetchImpl: upstream.impl, user: `user-${i}` })
+      }
+      const busy = await get(other(500), { fetchImpl: upstream.impl, user: 'late' })
+      expect(busy.status).toBe(503)
+      expect(busy.json.code).toBe('busy')
+      expect((await get(URL_OK, { fetchImpl: upstream.impl, user: 'late' })).status).toBe(200)
+      expect((await get(other(500), { fetchImpl: upstream.impl, user: 'late', now: NOW + 60_000 })).status).toBe(200)
+    })
+
+    it.each([403, 429])('stops calling the booking site for a while after it answers %s', async (status) => {
+      const refusing = fakeFetch(status, {})
+      expect((await get(other(1), { fetchImpl: refusing.impl })).status).toBe(502)
+      // Different campgrounds, different users: none of these may reach the booking site.
+      for (let i = 2; i < 12; i += 1) {
+        const r = await get(other(i), { fetchImpl: refusing.impl, user: `user-${i}`, now: NOW + i * 1000 })
+        expect(r.status).toBe(503)
+      }
+      expect(refusing.calls).toHaveLength(1)
+
+      const stillPaused = await get(other(20), { fetchImpl: refusing.impl, now: NOW + UPSTREAM_BLOCKED_PAUSE_MS - 1 })
+      expect(stillPaused.status).toBe(503)
+      const healthy = fakeFetch()
+      expect((await get(other(21), { fetchImpl: healthy.impl, now: NOW + UPSTREAM_BLOCKED_PAUSE_MS })).status).toBe(200)
+      expect(healthy.calls).toHaveLength(1)
+    })
+
+    it('does not pause for an ordinary failure such as a 503 or a missing campground', async () => {
+      expect((await get(other(1), { fetchImpl: fakeFetch(503, {}).impl })).status).toBe(502)
+      expect((await get(other(2), { fetchImpl: fakeFetch(404, {}).impl })).status).toBe(404)
+      expect((await get(other(3), { fetchImpl: fakeFetch().impl })).status).toBe(200)
+    })
+
+    it('times a failure from when it ARRIVED, not from when the request started', async () => {
+      // The booking site takes 20 s to fail. The failure must then be remembered for the full window.
+      let clock = NOW
+      const slowFailure = (async () => {
+        clock += 20_000
+        return { ok: false, status: 503, statusText: 'x', json: async () => ({}) }
+      }) as unknown as typeof fetch
+      expect((await get(URL_OK, { fetchImpl: slowFailure, clock: () => clock })).status).toBe(502)
+
+      const upstream = fakeFetch()
+      const justBefore = NOW + 20_000 + FAILURE_TTL_MS - 1
+      expect((await get(URL_OK, { fetchImpl: upstream.impl, now: justBefore })).status).toBe(502)
+      expect(upstream.calls).toHaveLength(0)
+    })
+
+    describe('memory', () => {
+      // One real Upper Pines month is 237 sites x ~31 nights. Holding the platform's whole answer
+      // measured ~400 KB per entry (Tier 2, 2026-12-11), so the cache must hold the summary only.
+      const bigMonth = {
+        campsites: Object.fromEntries(
+          Array.from({ length: 237 }, (_, s) => [
+            String(s),
+            {
+              campsite_id: String(s),
+              site: String(s).padStart(3, '0'),
+              loop: 'Upper Pines',
+              campsite_type: 'STANDARD NONELECTRIC',
+              max_num_people: 6,
+              availabilities: Object.fromEntries(
+                Array.from({ length: 31 }, (_, d) => [
+                  `2026-12-${String(d + 1).padStart(2, '0')}T00:00:00Z`,
+                  d % 3 === 0 ? 'Available' : 'Reserved',
+                ]),
+              ),
+            },
+          ]),
+        ),
+      }
+
+      it('keeps a small summary per campground-month, not the booking site answer', async () => {
+        const r = await get(URL_OK, { fetchImpl: fakeFetch(200, bigMonth).impl })
+        expect(r.json.totalSites).toBe(237)
+        const rawBytes = JSON.stringify(bigMonth).length
+        expect(getAvailabilityCacheBytes()).toBeLessThan(rawBytes / 5)
+      })
+
+      it('never holds more than the entry cap', async () => {
+        const upstream = fakeFetch()
+        for (let i = 0; i < MAX_CACHE_ENTRIES + 20; i += 1) {
+          // One per minute, so neither the user limit nor the shared budget is in play.
+          await get(other(i), { fetchImpl: upstream.impl, user: `user-${i}`, now: NOW + i * 60_000 })
+        }
+        expect(getAvailabilityCacheSize()).toBeLessThanOrEqual(MAX_CACHE_ENTRIES)
+        expect(MAX_CACHE_ENTRIES).toBeLessThanOrEqual(100)
+      })
+
+      it('drops expired entries as it goes, without waiting to be full', async () => {
+        const upstream = fakeFetch()
+        for (let i = 0; i < 5; i += 1) await get(other(i), { fetchImpl: upstream.impl, user: `user-${i}` })
+        expect(getAvailabilityCacheSize()).toBe(5)
+        await get(other(50), { fetchImpl: upstream.impl, now: NOW + CACHE_TTL_MS })
+        expect(getAvailabilityCacheSize()).toBe(1)
+      })
+    })
+
+    it('does not serve yesterday\'s summary after midnight Pacific', async () => {
+      // 23:58 Pacific on 12-13, then 00:01 on 12-14: inside the cache window, but a new day.
+      const upstream = fakeFetch()
+      const before = await get(URL_OK, { fetchImpl: upstream.impl, now: Date.parse('2026-12-14T07:58:00Z') })
+      expect(before.json.nights.map((n: { date: string }) => n.date)).toEqual(['2026-12-14', '2026-12-15'])
+      await get(URL_OK, { fetchImpl: upstream.impl, now: Date.parse('2026-12-15T07:58:00Z') })
+      const after = await get(URL_OK, { fetchImpl: upstream.impl, now: Date.parse('2026-12-15T08:01:00Z') })
+      expect(after.json.nights.map((n: { date: string }) => n.date)).toEqual(['2026-12-15'])
     })
   })
 
@@ -253,8 +383,12 @@ describe('GET /api/availability', () => {
       const r = await get(URL_OK, { fetchImpl: fakeFetch(403, { error: 'blocked by waf rule 7' }).impl })
       expect(r.status).toBe(502)
       expect(JSON.stringify(r.json)).not.toContain('waf')
-      expect(errorSpy).toHaveBeenCalledTimes(1)
-      expect(errorSpy.mock.calls[0][0]).toContain('"status":403')
+      // Two log lines for a refusal: the pause, and the failed read. Neither goes to the browser.
+      const logged = errorSpy.mock.calls.map((call) => String(call[0]))
+      expect(logged.filter((line) => line.includes('"msg":"upstream_failed"'))).toHaveLength(1)
+      expect(logged.filter((line) => line.includes('"msg":"upstream_refused_pausing"'))).toHaveLength(1)
+      expect(logged.every((line) => line.includes('"status":403'))).toBe(true)
+      expect(logged.join('')).not.toContain('waf')
     })
 
     it('answers 502 when the call throws', async () => {

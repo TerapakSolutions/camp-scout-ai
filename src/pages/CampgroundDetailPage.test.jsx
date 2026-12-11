@@ -193,6 +193,16 @@ describe('CampgroundDetailPage', () => {
     expect(screen.queryByText('Live availability is not available here yet')).not.toBeInTheDocument()
   })
 
+  it('signed out, offers sign-in for live availability and calls nothing', async () => {
+    delete window.__CAMP_SCOUT_RUNTIME__
+    renderDetail('yosemite-upper-pines')
+
+    expect(await screen.findByRole('heading', { name: 'Live availability' })).toBeInTheDocument()
+    expect(screen.getByText(/Sign in to see open nights and book a site/)).toBeInTheDocument()
+    expect(fetchAvailability).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: /Book site/ })).not.toBeInTheDocument()
+  })
+
   it('shows not found for unknown id', async () => {
     renderDetail('unknown-campground')
     // Not curated -> tries the Recreation.gov-imported set (empty in tests),
