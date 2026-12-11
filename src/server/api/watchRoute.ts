@@ -246,6 +246,13 @@ export async function handleWatchRoutes(
         // A transient probe error (5xx/network) falls through — fail open; the
         // poller will retry rather than block a valid campground on a blip.
 
+        // Counted again here: the check above ran before an await, so requests that arrived
+        // together all passed it. Nothing awaits between this count and the insert.
+        if (activeWatchCount() >= MAX_ACTIVE_WATCHES_PER_USER) {
+          tooManyWatches()
+          return true
+        }
+
         const siteFilters = sanitizeSiteFilters(body.siteFilters)
 
         const id = randomUUID()

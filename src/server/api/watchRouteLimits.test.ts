@@ -166,6 +166,15 @@ describe('limits on creating a watch', () => {
       expect((await create({}, OTHER)).status).toBe(201)
     })
 
+    it('holds the limit when many requests arrive at once', async () => {
+      // Every request passes the first count, then waits on the booking-site check together.
+      const results = await Promise.all(
+        Array.from({ length: MAX_ACTIVE_WATCHES_PER_USER + 15 }, (_, i) => create({ facilityId: String(5000 + i) })),
+      )
+      expect(results.filter((r) => r.status === 201)).toHaveLength(MAX_ACTIVE_WATCHES_PER_USER)
+      expect(saved()).toHaveLength(MAX_ACTIVE_WATCHES_PER_USER)
+    })
+
     it('does not count paused or expired watches', async () => {
       fill(USER, MAX_ACTIVE_WATCHES_PER_USER - 1)
       fill(USER, 5, 'paused')
