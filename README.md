@@ -26,7 +26,7 @@ This epic establishes the real-data foundation for Camp Scout AI:
 ### Data rules
 
 - **No mock campground data** — seed records use real parks with official `sourceUrl` values.
-- **No invented availability** — live booking is not connected; users are directed to official portals.
+- **No invented availability** — open nights are read live from Recreation.gov when a signed-in user opens a campground page, and nothing is stored. Booking happens on the official site: every open site links to it. California state parks (ReserveCalifornia) are not connected.
 
 ## Running locally
 
@@ -81,6 +81,7 @@ over from `tsx` and the server stops at startup with `ERR_MODULE_NOT_FOUND`; the
 | Campground browser, search, filters, detail pages | Works (data in `src/data/campgrounds.js`) | — |
 | AI answers (`/api/ask`, retrieval playground) | Works with the **fake provider** (echoes retrieved context, $0) | `OPENAI_ANSWER_PROVIDER=openai` + `OPENAI_API_KEY` in `.env.local`, and `export AI_ENABLED=true` (kill switch, defaults to off); keep the budget limits under "AI Operations" set |
 | Recreation.gov facility data (RIDB) | Skipped | `RIDB_API_KEY` (free key from [ridb.recreation.gov](https://ridb.recreation.gov/)) |
+| Live availability on a campground page | Sign-in needed; Recreation.gov campgrounds only | Works without keys once signed in (reads Recreation.gov's public availability feed) |
 | Availability watches + alerts | UI works; nothing polls | `WATCHER_ENABLED=true` plus Twilio / Resend / Pushover credentials (see `.env.example`) |
 | Donations | Checkout fails | Stripe test keys + price IDs in `.env.local` |
 | Google Analytics | Off | `VITE_GA_MEASUREMENT_ID`; GA only runs on the production host anyway |

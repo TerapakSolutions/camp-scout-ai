@@ -1,7 +1,8 @@
 /**
  * Real Northern California campground seed data.
  * Source URLs point to official park/agency pages only.
- * No availability data is included — live booking is not connected.
+ * No availability data is stored here. Live availability is read per campground at request time
+ * (src/server/api/availabilityRoute.ts), keyed on the facility id in `reservationUrl`.
  */
 
 /** @type {import('./campgroundSchema.js').Campground[]} */
@@ -232,7 +233,7 @@ export const campgrounds = [
     name: 'Upper Pines Campground (Yosemite NP)',
     region: 'Yosemite Valley',
     sourceUrl: 'https://www.nps.gov/yose/planyourvisit/campgrounds.htm',
-    reservationUrl: 'https://www.recreation.gov/camping/campgrounds/232449',
+    reservationUrl: 'https://www.recreation.gov/camping/campgrounds/232447',
     amenities: ['Restrooms', 'Food storage lockers', 'Shuttle access', 'Valley views'],
     rules: ['Bear canisters or lockers required for food', 'Park entrance fee required'],
     dogPolicy: 'Dogs allowed on leash on paved roads and in campground; not on trails.',

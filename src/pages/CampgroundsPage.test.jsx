@@ -19,7 +19,9 @@ describe('CampgroundsPage', () => {
     renderCampgroundsPage()
 
     expect(screen.getByText('Browse Campgrounds')).toBeInTheDocument()
-    expect(screen.getAllByText('Availability not connected').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Availability not connected/i)).not.toBeInTheDocument()
+    expect(screen.getAllByText('Live availability').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Check official site').length).toBeGreaterThan(0)
     expect(screen.getByText(/Showing \d+ campground/)).toBeInTheDocument()
   })
 
