@@ -159,14 +159,18 @@ export function pendingAlertCount(): number {
   return pendingAlerts.size
 }
 
-function holdAlert(watchId: string, matches: WatchMatch[]): void {
-  if (!pendingAlerts.has(watchId) && pendingAlerts.size >= MAX_PENDING_WATCHES) return
+/** Holds what fits. Returns how many alerts could not be held, and so are lost. */
+function holdAlert(watchId: string, matches: WatchMatch[]): number {
+  if (!pendingAlerts.has(watchId) && pendingAlerts.size >= MAX_PENDING_WATCHES) return matches.length
   const held = pendingAlerts.get(watchId) ?? []
+  let dropped = 0
   for (const match of matches) {
-    if (held.length >= MAX_PENDING_MATCHES_PER_WATCH) break
-    if (!held.some((h) => h.siteId === match.siteId && h.date === match.date)) held.push(match)
+    if (held.some((h) => h.siteId === match.siteId && h.date === match.date)) continue
+    if (held.length >= MAX_PENDING_MATCHES_PER_WATCH) dropped += 1
+    else held.push(match)
   }
   pendingAlerts.set(watchId, held)
+  return dropped
 }
 
 /** One scheduler pass. Deterministic w.r.t. injected deps for tests. */
@@ -214,8 +218,9 @@ export async function runOneTick(
     const current = stillActive(watchId)
     if (!current) return
     if (summary.alertsSent >= maxSmsPerTick) {
-      holdAlert(watchId, matches)
+      const dropped = holdAlert(watchId, matches)
       log('watch_sms_cap_reached', { watchId, cap: maxSmsPerTick, held: pendingAlerts.size })
+      if (dropped > 0) log('watch_pending_alert_dropped', { watchId, dropped })
       return
     }
     const disp = await dispatchMatches(db, current, matches, options.dispatchDeps)
@@ -227,8 +232,10 @@ export async function runOneTick(
   }
 
   /**
-   * Send alerts held from earlier ticks, oldest first, up to the cap. An alert is sent only if
-   * the watch is still active and the latest stored read still shows the night as available.
+   * Send alerts held from earlier ticks, oldest first, up to the cap. A held alert is judged
+   * again against the watch as it is now (dates, minimum nights, filters) and the latest stored
+   * read: the run of nights that earned it may be shorter by now, or the watch may ask for more.
+   * It is sent with the nights open now, or dropped.
    */
   const sendHeldAlerts = async (): Promise<void> => {
     for (const [watchId, held] of [...pendingAlerts]) {
@@ -236,22 +243,37 @@ export async function runOneTick(
       pendingAlerts.delete(watchId)
       const current = stillActive(watchId)
       if (!current) continue
-      const stillOpen = held.filter((match) => {
-        if (match.date < today) return false
-        const row = db
-          .select()
-          .from(availabilitySnapshots)
-          .where(
-            eq(
-              availabilitySnapshots.snapshotKey,
-              snapshotKey(current.platform, current.facilityId, match.date.slice(0, 7)),
-            ),
-          )
-          .get()
-        if (!row) return false
-        const stored = JSON.parse(row.payload) as NormalizedAvailability
-        return stored[match.siteId]?.dates[match.date] === 'available'
-      })
+      const constraints = {
+        startDate: current.startDate < today ? today : current.startDate,
+        endDate: current.endDate,
+        minNights: current.minNights,
+        filters: parseFilters(current.siteFilters),
+      }
+      const openNow = new Map<string, WatchMatch[]>()
+      const stillOpen: WatchMatch[] = []
+      for (const match of held) {
+        const monthKey = match.date.slice(0, 7)
+        let candidates = openNow.get(monthKey)
+        if (!candidates) {
+          const row = db
+            .select()
+            .from(availabilitySnapshots)
+            .where(
+              eq(
+                availabilitySnapshots.snapshotKey,
+                snapshotKey(current.platform, current.facilityId, monthKey),
+              ),
+            )
+            .get()
+          // With no previous state, every slot that qualifies right now is a candidate.
+          candidates = row
+            ? diffAvailability(null, JSON.parse(row.payload) as NormalizedAvailability, constraints)
+            : []
+          openNow.set(monthKey, candidates)
+        }
+        const now = candidates.find((c) => c.siteId === match.siteId && c.date === match.date)
+        if (now) stillOpen.push(now)
+      }
       await sendOrHold(watchId, stillOpen)
     }
   }
