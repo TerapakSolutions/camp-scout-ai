@@ -26,9 +26,48 @@ import { requireUser } from '../auth/authRoutes.js'
 export interface WatchRouteDeps {
   /** Injectable fetch for the create-time availability probe (tests). */
   fetchImpl?: typeof fetch
+  now?: () => number
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+/*
+ * Limits on what one account can ask the watcher to do. A watch costs one call to the booking
+ * site per month it spans, on every poll, and the watcher works through watches one at a time.
+ */
+/** Active watches one account may hold. Paused and expired watches do not count. */
+export const MAX_ACTIVE_WATCHES_PER_USER = 10
+/** Longest watch, in days, counting both the first and the last day. */
+export const MAX_WATCH_SPAN_DAYS = 184
+/** A watch may not end later than this many months from today. */
+export const MAX_WATCH_MONTHS_AHEAD = 12
+export const MAX_CAMPGROUND_NAME_LENGTH = 200
+export const MAX_FACILITY_ID_LENGTH = 64
+export const MAX_MIN_NIGHTS = 30
+
+/** Milliseconds at UTC midnight for a real YYYY-MM-DD date, or null (2027-02-30 is not real). */
+function parseDay(value: string): number | null {
+  if (!DATE_RE.test(value)) return null
+  const ms = Date.parse(`${value}T00:00:00Z`)
+  if (Number.isNaN(ms)) return null
+  return new Date(ms).toISOString().slice(0, 10) === value ? ms : null
+}
+
+/** The last day a watch may end on: the same day of the month, MAX_WATCH_MONTHS_AHEAD on. */
+function lastAllowedEndDay(now: number): string {
+  const today = new Date(now)
+  const limit = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + MAX_WATCH_MONTHS_AHEAD, today.getUTCDate()))
+  return limit.toISOString().slice(0, 10)
+}
+
+/** undefined = not given; null = given and not acceptable. */
+function parseMinNights(raw: unknown): number | null | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  const value = Number(raw)
+  return Number.isInteger(value) && value >= 1 && value <= MAX_MIN_NIGHTS ? value : null
+}
+
+const text = (raw: unknown): string => (typeof raw === 'string' ? raw : '')
 
 /**
  * Keep only a valid weekday filter (ints 0–6). An empty or all-7 set means "any
@@ -84,6 +123,17 @@ export async function handleWatchRoutes(
   }
   const userId = user.uid
   const db = getDb()
+  const activeWatchCount = () =>
+    db
+      .select({ id: watches.id })
+      .from(watches)
+      .where(and(eq(watches.userId, userId), eq(watches.status, 'active')))
+      .all().length
+  const tooManyWatches = () =>
+    sendJson(res, 400, {
+      error: `You can have up to ${MAX_ACTIVE_WATCHES_PER_USER} active watches. Pause or delete one first.`,
+      code: 'too_many_watches',
+    })
 
   try {
     // ---- /api/watches ----
@@ -100,14 +150,21 @@ export async function handleWatchRoutes(
       }
       if (method === 'POST') {
         const body = await readBody(req)
-        const platform = (body.platform as string) || 'recgov'
-        let facilityId = (body.facilityId as string) || (body.campgroundId as string) || ''
-        if (!facilityId && typeof body.recgovUrl === 'string') {
+        const platform = text(body.platform) || 'recgov'
+        if (
+          (body.facilityId != null && typeof body.facilityId !== 'string') ||
+          (body.campgroundId != null && typeof body.campgroundId !== 'string')
+        ) {
+          sendJson(res, 400, { error: 'facilityId must be text.' })
+          return true
+        }
+        let facilityId = text(body.facilityId) || text(body.campgroundId)
+        if (!facilityId && typeof body.recgovUrl === 'string' && body.recgovUrl.length <= 2_000) {
           facilityId = parseRecGovCampgroundId(body.recgovUrl) ?? ''
         }
-        const campgroundName = (body.campgroundName as string) || ''
-        const startDate = (body.startDate as string) || ''
-        const endDate = (body.endDate as string) || ''
+        const campgroundName = text(body.campgroundName)
+        const startDate = text(body.startDate)
+        const endDate = text(body.endDate)
 
         if (platform !== 'recgov' && platform !== 'reservecalifornia' && platform !== 'flybook') {
           sendJson(res, 400, {
@@ -133,6 +190,40 @@ export async function handleWatchRoutes(
         }
         if (endDate < startDate) {
           sendJson(res, 400, { error: 'endDate must be on or after startDate.' })
+          return true
+        }
+        // Everything below is checked BEFORE the booking site is called.
+        const startMs = parseDay(startDate)
+        const endMs = parseDay(endDate)
+        if (startMs === null || endMs === null) {
+          sendJson(res, 400, { error: 'startDate and endDate must be real dates (YYYY-MM-DD).' })
+          return true
+        }
+        if (endDate > lastAllowedEndDay((deps.now ?? Date.now)())) {
+          sendJson(res, 400, {
+            error: `A watch can end at most ${MAX_WATCH_MONTHS_AHEAD} months from today.`,
+            code: 'too_far_ahead',
+          })
+          return true
+        }
+        if ((endMs - startMs) / 86_400_000 + 1 > MAX_WATCH_SPAN_DAYS) {
+          sendJson(res, 400, {
+            error: `A watch can cover at most ${MAX_WATCH_SPAN_DAYS} days. Split a longer trip into two watches.`,
+            code: 'span_too_long',
+          })
+          return true
+        }
+        if (campgroundName.length > MAX_CAMPGROUND_NAME_LENGTH || facilityId.length > MAX_FACILITY_ID_LENGTH) {
+          sendJson(res, 400, { error: 'campgroundName or facilityId is too long.' })
+          return true
+        }
+        const minNights = parseMinNights(body.minNights)
+        if (minNights === null) {
+          sendJson(res, 400, { error: `minNights must be a whole number from 1 to ${MAX_MIN_NIGHTS}.` })
+          return true
+        }
+        if (activeWatchCount() >= MAX_ACTIVE_WATCHES_PER_USER) {
+          tooManyWatches()
           return true
         }
 
@@ -167,7 +258,7 @@ export async function handleWatchRoutes(
             campgroundName,
             startDate,
             endDate,
-            minNights: Number(body.minNights) > 0 ? Number(body.minNights) : 1,
+            minNights: minNights ?? 1,
             siteFilters: siteFilters ? JSON.stringify(siteFilters) : null,
             status: 'active',
           })
@@ -204,7 +295,21 @@ export async function handleWatchRoutes(
         if (typeof body.status === 'string' && ['active', 'paused'].includes(body.status)) {
           patch.status = body.status
         }
-        if (Number(body.minNights) > 0) patch.minNights = Number(body.minNights)
+        const minNights = parseMinNights(body.minNights)
+        if (minNights === null) {
+          sendJson(res, 400, { error: `minNights must be a whole number from 1 to ${MAX_MIN_NIGHTS}.` })
+          return true
+        }
+        if (minNights !== undefined) patch.minNights = minNights
+        // Resuming a watch counts against the limit, the same as creating one.
+        if (
+          patch.status === 'active' &&
+          existing.status !== 'active' &&
+          activeWatchCount() >= MAX_ACTIVE_WATCHES_PER_USER
+        ) {
+          tooManyWatches()
+          return true
+        }
         if (Object.keys(patch).length === 0) {
           sendJson(res, 400, { error: 'Nothing to update (status: active|paused, minNights).' })
           return true

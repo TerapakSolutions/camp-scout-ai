@@ -70,14 +70,26 @@ function hashPayload(payload: string): string {
   return createHash('sha256').update(payload).digest('hex')
 }
 
-function monthKeysBetween(startDate: string, endDate: string): string[] {
+/**
+ * The most months the watcher reads for one watch on one poll. Watch creation limits the range
+ * (watchRoute.ts), but a row already saved must not be able to make one tick enormous: ticks run
+ * one at a time, so that would starve every other watch.
+ */
+export const MAX_MONTHS_PER_WATCH = 13
+
+/**
+ * The months a watch needs, from this month on, nearest first, at most MAX_MONTHS_PER_WATCH.
+ * Months already in the past are never returned, however early the watch starts.
+ */
+function monthKeysBetween(startDate: string, endDate: string, today: string): string[] {
   const out: string[] = []
-  let y = Number(startDate.slice(0, 4))
-  let m = Number(startDate.slice(5, 7))
+  const from = startDate.slice(0, 7) < today.slice(0, 7) ? today : startDate
+  let y = Number(from.slice(0, 4))
+  let m = Number(from.slice(5, 7))
   const endY = Number(endDate.slice(0, 4))
   const endM = Number(endDate.slice(5, 7))
-  while (y < endY || (y === endY && m <= endM)) {
-    out.push(`${y}-${String(m).padStart(2, '0')}`)
+  while ((y < endY || (y === endY && m <= endM)) && out.length < MAX_MONTHS_PER_WATCH) {
+    out.push(`${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`)
     m += 1
     if (m > 12) {
       m = 1
@@ -155,7 +167,7 @@ export async function runOneTick(
   // Collect the unique (platform, facility, month) fetches across all due watches.
   const needed = new Map<string, { platform: string; facilityId: string; monthKey: string }>()
   for (const w of dueWatchable) {
-    for (const monthKey of monthKeysBetween(w.startDate, w.endDate)) {
+    for (const monthKey of monthKeysBetween(w.startDate, w.endDate, today)) {
       // Skip months already fully in the past.
       if (monthKey < today.slice(0, 7)) continue
       needed.set(snapshotKey(w.platform, w.facilityId, monthKey), {
@@ -244,7 +256,7 @@ export async function runOneTick(
     let errorStatus: number | undefined
     const filters = parseFilters(w.siteFilters)
 
-    for (const monthKey of monthKeysBetween(w.startDate, w.endDate)) {
+    for (const monthKey of monthKeysBetween(w.startDate, w.endDate, today)) {
       if (monthKey < today.slice(0, 7)) continue
       const r = results.get(snapshotKey(w.platform, w.facilityId, monthKey))
       if (!r || r.fresh === null) {
