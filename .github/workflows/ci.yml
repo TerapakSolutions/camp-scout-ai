@@ -170,6 +170,14 @@ jobs:
           fi
           echo "all four checks passed"
 
+      # A job starts with an EMPTY workspace, and the alert step below runs a script from the repo.
+      # Without this checkout it exited 127 ("No such file or directory") and no alert was sent
+      # (main, 2026-12-10). Same condition as the alert, so a green gate does not pay for a checkout.
+      # src/server/ciAlertSteps.test.js holds every alerting job to this.
+      - name: Check out the alert script
+        if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+
       # Only on main: there a red gate means a merged commit was NOT deployed. On a PR the red tick
       # is the signal, and alerting on every PR would teach the channel to ignore this.
       - name: Say so if the gate failed on main
