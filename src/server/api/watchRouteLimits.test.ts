@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { Readable } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { getDb, __resetDbForTests } from '../db/index.js'
@@ -189,6 +189,83 @@ describe('limits on creating a watch', () => {
       const r = await call('PATCH', `/api/watches/${paused.id}`, { status: 'active' })
       expect(r.status).toBe(400)
       expect(saved().find((w) => w.id === paused.id)!.status).toBe('paused')
+    })
+
+    it('decides from the watch as it is when the request body ARRIVES, not when the request opened', async () => {
+      fill(USER, MAX_ACTIVE_WATCHES_PER_USER)
+      const held = saved()[0]
+      // Open a resume request for an ACTIVE watch, but hold its body back.
+      const body = new PassThrough()
+      const req = body as unknown as IncomingMessage
+      req.method = 'PATCH'
+      req.url = `/api/watches/${held.id}`
+      req.headers = { cookie: `${SESSION_COOKIE}=${signSession({ uid: USER, email: 'camper@example.com' })}` }
+      const state = { status: 0 }
+      const res = {
+        writeHead(status: number) {
+          state.status = status
+          return res
+        },
+        setHeader() {},
+        end() {},
+      } as unknown as ServerResponse
+      const pending = handleWatchRoutes(req, res, { fetchImpl: probe, now: () => NOW })
+      await new Promise((resolve) => setImmediate(resolve))
+
+      // Meanwhile the watch is paused and its place is taken by a new one.
+      expect((await call('PATCH', `/api/watches/${held.id}`, { status: 'paused' })).status).toBe(200)
+      expect((await create({ facilityId: '7777' })).status).toBe(201)
+
+      // Now the held body arrives. The account is full, so the resume must be refused.
+      body.end(JSON.stringify({ status: 'active' }))
+      await pending
+      expect(state.status).toBe(400)
+      expect(saved().filter((w) => w.status === 'active')).toHaveLength(MAX_ACTIVE_WATCHES_PER_USER)
+    })
+
+    it('answers 404, not a write, when the watch was deleted while the body was held', async () => {
+      fill(USER, 1)
+      const held = saved()[0]
+      const body = new PassThrough()
+      const req = body as unknown as IncomingMessage
+      req.method = 'PATCH'
+      req.url = `/api/watches/${held.id}`
+      req.headers = { cookie: `${SESSION_COOKIE}=${signSession({ uid: USER, email: 'camper@example.com' })}` }
+      const state = { status: 0 }
+      const res = {
+        writeHead(status: number) {
+          state.status = status
+          return res
+        },
+        setHeader() {},
+        end() {},
+      } as unknown as ServerResponse
+      const pending = handleWatchRoutes(req, res, { fetchImpl: probe, now: () => NOW })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect((await call('DELETE', `/api/watches/${held.id}`)).status).toBe(200)
+      body.end(JSON.stringify({ status: 'paused' }))
+      await pending
+      expect(state.status).toBe(404)
+    })
+
+    it('answers 400 for a JSON body that is not an object', async () => {
+      fill(USER, 1)
+      expect((await call('PATCH', `/api/watches/${saved()[0].id}`, null as unknown as object)).status).toBe(400)
+      const req = Readable.from([Buffer.from('null')]) as unknown as IncomingMessage
+      req.method = 'POST'
+      req.url = '/api/watches'
+      req.headers = { cookie: `${SESSION_COOKIE}=${signSession({ uid: USER, email: 'camper@example.com' })}` }
+      const state = { status: 0 }
+      const res = {
+        writeHead(status: number) {
+          state.status = status
+          return res
+        },
+        setHeader() {},
+        end() {},
+      } as unknown as ServerResponse
+      await handleWatchRoutes(req, res, { fetchImpl: probe, now: () => NOW })
+      expect(state.status).toBe(400)
     })
 
     it('still lets an active watch be paused or changed at the limit', async () => {

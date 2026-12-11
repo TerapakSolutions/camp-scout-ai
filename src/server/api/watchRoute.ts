@@ -97,7 +97,11 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
     chunks.push(chunk as Buffer)
   }
   if (chunks.length === 0) return {}
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+  const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SyntaxError('body must be a JSON object')
+  }
+  return parsed as Record<string, unknown>
 }
 
 export async function handleWatchRoutes(
@@ -298,6 +302,18 @@ export async function handleWatchRoutes(
       }
       if (method === 'PATCH') {
         const body = await readBody(req)
+        // Read the watch AGAIN: the body can arrive long after the request opened, and the watch
+        // may have been paused, resumed or deleted meanwhile. Nothing awaits from here to the
+        // update, so the limit is decided on what is true now.
+        const current = db
+          .select()
+          .from(watches)
+          .where(and(eq(watches.id, id), eq(watches.userId, userId)))
+          .get()
+        if (!current) {
+          sendJson(res, 404, { error: 'Watch not found.' })
+          return true
+        }
         const patch: Record<string, unknown> = {}
         if (typeof body.status === 'string' && ['active', 'paused'].includes(body.status)) {
           patch.status = body.status
@@ -311,7 +327,7 @@ export async function handleWatchRoutes(
         // Resuming a watch counts against the limit, the same as creating one.
         if (
           patch.status === 'active' &&
-          existing.status !== 'active' &&
+          current.status !== 'active' &&
           activeWatchCount() >= MAX_ACTIVE_WATCHES_PER_USER
         ) {
           tooManyWatches()
@@ -321,7 +337,7 @@ export async function handleWatchRoutes(
           sendJson(res, 400, { error: 'Nothing to update (status: active|paused, minNights).' })
           return true
         }
-        db.update(watches).set(patch).where(eq(watches.id, id)).run()
+        db.update(watches).set(patch).where(and(eq(watches.id, id), eq(watches.userId, userId))).run()
         const row = db.select().from(watches).where(eq(watches.id, id)).get()
         sendJson(res, 200, { watch: row })
         return true
