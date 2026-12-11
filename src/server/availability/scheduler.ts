@@ -192,19 +192,29 @@ export async function runOneTick(
   )
   const needed = new Map<string, { platform: string; facilityId: string; monthKey: string }>()
   const scheduled: WatchRow[] = []
+  /** Calls this tick is committed to so far. */
+  let planned = 0
   for (const w of oldestFirst) {
     // Skip months already fully in the past.
     const months = monthKeysBetween(w.startDate, w.endDate, today).filter(
       (monthKey) => monthKey >= today.slice(0, 7),
     )
-    const extra = new Set(
-      months.map((monthKey) => snapshotKey(w.platform, w.facilityId, monthKey)).filter((key) => !needed.has(key)),
-    ).size
-    if (scheduled.length > 0 && needed.size + extra > maxFetches) {
+    // A paused booking site gets no call, so its months cost nothing. This matters: its watches
+    // are never marked as polled, so they always sort first, and would otherwise use up the
+    // budget on every tick while making no call at all.
+    const extra = isProviderPaused(w.platform, nowDate.getTime())
+      ? 0
+      : new Set(
+          months
+            .map((monthKey) => snapshotKey(w.platform, w.facilityId, monthKey))
+            .filter((key) => !needed.has(key)),
+        ).size
+    if (scheduled.length > 0 && planned + extra > maxFetches) {
       summary.watchesDeferred += 1
       continue
     }
     scheduled.push(w)
+    planned += extra
     for (const monthKey of months) {
       needed.set(snapshotKey(w.platform, w.facilityId, monthKey), {
         platform: w.platform,

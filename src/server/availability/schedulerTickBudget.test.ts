@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm'
 import { getDb, __resetDbForTests } from '../db/index.js'
 import { users, userSettings, watches } from '../db/schema.js'
 import { MAX_FETCHES_PER_TICK, runOneTick } from './scheduler.js'
-import { __resetProviderRefusalForTests } from './providerRefusal.js'
+import { __resetProviderRefusalForTests, noteProviderResult } from './providerRefusal.js'
 
 // Limits per account do not bound the total. Many accounts can still ask for more calls than fit
 // in one poll interval. One tick therefore has a budget of calls, and watches take turns.
@@ -127,6 +127,28 @@ describe('the watcher has a budget of calls per tick', () => {
     expect(upstream.calls).toHaveLength(6)
     expect(summary.watchesPolled).toBe(1)
     expect(summary.watchesDeferred).toBe(1)
+  })
+
+  it('does not let watches on a paused booking site use up the budget', async () => {
+    // Flybook is refusing us. Its watches make no call, are never marked as polled, and so are
+    // always the ones that have waited longest. They must not crowd out the others.
+    noteProviderResult('flybook', { ok: false, status: 403 }, 'watcher', start.getTime(), { alert: async () => {} })
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
+    for (let i = 0; i < 10; i += 1) addWatch(`paused${i}`, String(500 + i), { platform: 'flybook' })
+    addWatch('live1', '6001')
+    addWatch('live2', '6002')
+    for (const at of [start, later(30), later(60)]) {
+      const upstream = countingFetch()
+      const summary = await tick(upstream.impl, at, 6)
+      if (at === start) {
+        expect(upstream.calls).toHaveLength(6)
+        expect(summary.watchesDeferred).toBe(0)
+      }
+    }
+    errorSpy.mockRestore()
+    expect(row('live1').lastPolledAt).toBe(start.toISOString())
+    expect(row('live2').lastPolledAt).toBe(start.toISOString())
+    expect(row('paused0').lastPolledAt).toBeNull()
   })
 
   it('logs when watches are left for the next tick', async () => {
