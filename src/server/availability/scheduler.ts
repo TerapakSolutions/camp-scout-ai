@@ -144,8 +144,10 @@ const snapshotKey = (platform: string, facilityId: string, monthKey: string) =>
 const SUPPORTED_PLATFORMS = new Set(['recgov', 'reservecalifornia', 'flybook'])
 
 /** Human-readable poll status from the failing HTTP status (0 = network). */
-function pollErrorMessage(status: number | undefined): string {
-  if (status === 404) return NOT_FOUND_POLL_STATUS
+function pollErrorMessage(status: number | undefined, readAnyMonth: boolean): string {
+  // "Not found" puts the watch on the slow retry (see isDue). A watch that could read another of
+  // its months can still find a site, so it keeps the ordinary interval.
+  if (status === 404 && !readAnyMonth) return NOT_FOUND_POLL_STATUS
   if (status === 403) return 'error: blocked by provider (403)'
   if (status && status >= 400) return `error: provider ${status}`
   return 'error: network unreachable'
@@ -281,8 +283,11 @@ export async function runOneTick(
             : []
           openNow.set(monthKey, candidates)
         }
-        const now = candidates.find((c) => c.siteId === match.siteId && c.date === match.date)
-        if (now) stillOpen.push(now)
+        const openMatch = candidates.find((c) => c.siteId === match.siteId && c.date === match.date)
+        if (openMatch) stillOpen.push(openMatch)
+      }
+      if (stillOpen.length < held.length) {
+        log('watch_held_alert_stale', { watchId, held: held.length, stale: held.length - stillOpen.length })
       }
       await sendOrHold(watchId, stillOpen)
     }
@@ -469,7 +474,7 @@ export async function runOneTick(
         lastPollStatus: !hadError
           ? 'ok'
           : hadRealError
-            ? pollErrorMessage(errorStatus)
+            ? pollErrorMessage(errorStatus, fetchedAny)
             : PAUSED_POLL_STATUS,
       })
       .where(eq(watches.id, w.id))
