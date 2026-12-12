@@ -21,6 +21,8 @@ describe('telling the owner when a provider rejects our account', () => {
   let prevPath: string | undefined
   let smsStatus: number
   let emailStatus: number
+  /** The `name` field of Resend's error body; undefined leaves it out. */
+  let emailName: string | undefined
   let told: string[]
   let errorLog: jest.SpyInstance
   let clock: number
@@ -53,7 +55,7 @@ describe('telling the owner when a provider rejects our account', () => {
         fetchImpl: (async () =>
           emailStatus === 200
             ? { ok: true, status: 200, json: async () => ({ id: 'em_1' }) }
-            : { ok: false, status: emailStatus, json: async () => ({ message: 'API key is invalid' }) }) as unknown as typeof fetch,
+            : { ok: false, status: emailStatus, json: async () => ({ statusCode: emailStatus, message: 'API key is invalid for camper@example.com', ...(emailName ? { name: emailName } : {}) }) }) as unknown as typeof fetch,
       },
     })
   const logged = () =>
@@ -70,6 +72,7 @@ describe('telling the owner when a provider rejects our account', () => {
   beforeEach(() => {
     smsStatus = 201
     emailStatus = 200
+    emailName = 'validation_error'
     told = []
     clock = START
     __resetProviderAccountAlertForTests()
@@ -176,6 +179,85 @@ describe('telling the owner when a provider rejects our account', () => {
     setProviderAccountAlert(() => Promise.reject(new Error('pushover is down')))
     clock = START + ACCOUNT_ALERT_MIN_INTERVAL_MS
     await expect(send()).resolves.toMatchObject({ failed: 1 })
+  })
+
+  // The push to the owner can fail too. The quiet period must not then hide a problem that is
+  // still going on: the next failure tries the owner again.
+  it.each([
+    ['answers that it was not sent', () => Promise.resolve({ ok: false, error: 'HTTP 500' })],
+    ['rejects', () => Promise.reject(new Error('pushover is down'))],
+    [
+      'throws',
+      () => {
+        throw new Error('pushover is down')
+      },
+    ],
+  ])('tries the owner again on the next failure when the push %s', async (_name, failingPush) => {
+    let pushes = 0
+    setProviderAccountAlert(() => {
+      pushes += 1
+      return failingPush()
+    })
+    smsStatus = 401
+    await send()
+    await new Promise((r) => setImmediate(r))
+    clock = START + 1000
+    await send()
+    expect(pushes).toBe(2)
+  })
+
+  it('keeps the quiet period when the push answers that it was sent', async () => {
+    let pushes = 0
+    setProviderAccountAlert(() => {
+      pushes += 1
+      return Promise.resolve({ ok: true, status: 200 })
+    })
+    smsStatus = 401
+    await send()
+    await new Promise((r) => setImmediate(r))
+    clock = START + 1000
+    await send()
+    expect(pushes).toBe(1)
+  })
+
+  it('does not let a failed push for one channel reopen another channel', async () => {
+    getDb().update(userSettings).set({ emailEnabled: true }).run()
+    const pushed: string[] = []
+    setProviderAccountAlert((message) => {
+      pushed.push(message.split(' ')[0])
+      return Promise.resolve({ ok: message.startsWith('Resend') })
+    })
+    smsStatus = 401
+    emailStatus = 403
+    await send()
+    await new Promise((r) => setImmediate(r))
+    clock = START + 1000
+    await send()
+    expect(pushed).toEqual(['Twilio', 'Resend', 'Twilio'])
+  })
+
+  // 403 has more than one cause (a key that is not valid, a sending domain that is not verified).
+  // The provider's own code goes in the log, not in the push, so the owner can tell which.
+  it('logs the provider code for a rejected text', async () => {
+    smsStatus = 401
+    await send()
+    expect(logged()[0]).toMatchObject({ channel: 'sms', status: 401, providerCode: '20003' })
+  })
+
+  it('logs the provider error name for a rejected email', async () => {
+    getDb().update(userSettings).set({ smsEnabled: false, emailEnabled: true }).run()
+    emailStatus = 403
+    await send()
+    expect(logged()[0]).toMatchObject({ channel: 'email', status: 403, providerCode: 'validation_error' })
+  })
+
+  it('logs no provider code when the provider gave none, and never the provider message', async () => {
+    getDb().update(userSettings).set({ smsEnabled: false, emailEnabled: true }).run()
+    emailStatus = 401
+    emailName = undefined
+    await send()
+    expect(logged()[0]).not.toHaveProperty('providerCode')
+    expect(JSON.stringify(logged())).not.toMatch(/API key is invalid|camper@example\.com/)
   })
 
   it('only logs when no owner alert is set up', async () => {

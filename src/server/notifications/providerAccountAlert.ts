@@ -38,19 +38,46 @@ export function rejectsOurAccount(status: number | undefined): boolean {
 /**
  * Note one failed send. Push is left out: the owner's alert is itself a push, so a push that
  * is rejected cannot carry the news.
+ *
+ * `providerCode` is the provider's own short code or name for the error (Twilio's number,
+ * Resend's `name`). It goes in the log only: 403 has more than one cause, and the code says
+ * which. The provider's message text is never logged here; it can hold an address.
  */
-export function noteSendFailure(channel: string, status: number | undefined, now: number): void {
+export function noteSendFailure(
+  channel: string,
+  status: number | undefined,
+  now: number,
+  providerCode?: number | string | null,
+): void {
   const words = CHANNELS[channel]
   if (!words || !rejectsOurAccount(status)) return
-  console.error(JSON.stringify({ scope: 'notify', msg: 'notify_provider_rejected_account', channel, status }))
+  const code = providerCode == null || providerCode === '' ? undefined : String(providerCode).slice(0, 60)
+  console.error(
+    JSON.stringify({
+      scope: 'notify',
+      msg: 'notify_provider_rejected_account',
+      channel,
+      status,
+      ...(code ? { providerCode: code } : {}),
+    }),
+  )
   const last = lastAlertAt.get(channel)
   if (last !== undefined && now - last < ACCOUNT_ALERT_MIN_INTERVAL_MS) return
   if (!configuredAlert) return
   lastAlertAt.set(channel, now)
   const message = `${words.provider} is rejecting Camp Scout's account (HTTP ${status}). ${words.alerts} to campers are failing until the key or account is fixed.`
+  // If the owner was not told, do not keep quiet: the next failure tries again. Only this
+  // attempt's own mark is cleared, so a later alert that did go out keeps its quiet period.
+  const notTold = (): void => {
+    if (lastAlertAt.get(channel) === now) lastAlertAt.delete(channel)
+  }
   try {
-    void Promise.resolve(configuredAlert(message)).catch(() => {})
+    void Promise.resolve(configuredAlert(message)).then((sent) => {
+      // The push sender answers { ok: false } when the push was not accepted; it does not throw.
+      if (sent && typeof sent === 'object' && (sent as { ok?: unknown }).ok === false) notTold()
+    }, notTold)
   } catch {
     // An alert that cannot be sent must never break a camper's send.
+    notTold()
   }
 }
