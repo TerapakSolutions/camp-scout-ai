@@ -9,7 +9,7 @@ import { alertsSent, users, userSettings, watches } from '../db/schema.js'
 import { __resetPendingAlertsForTests, pendingAlertCount, runOneTick } from './scheduler.js'
 import { __resetProviderRefusalForTests } from './providerRefusal.js'
 
-// Cases the reviews of #99 and #102 found no test for. The code was right in each; these keep it so.
+// Cases the reviews of #99 and #103 found no test for. The code was right in each; these keep it so.
 describe('held alerts and alert records: cases the reviews found untested', () => {
   let dir: string
   let prevPath: string | undefined
@@ -20,7 +20,6 @@ describe('held alerts and alert records: cases the reviews found untested', () =
   let smsScript: number[]
   let emailStatus: number
   let emailCalls: number
-  let logs: Array<{ msg: string; extra?: Record<string, unknown> }>
   const start = new Date('2026-12-11T18:00:00Z')
   const later = (seconds: number) => new Date(start.getTime() + seconds * 1000)
 
@@ -40,14 +39,14 @@ describe('held alerts and alert records: cases the reviews found untested', () =
       }),
     })) as unknown as typeof fetch
 
-  const run = (fetchImpl: typeof fetch, at: Date, withEmail = false, maxSmsPerTick = 10) =>
+  const run = (fetchImpl: typeof fetch, at: Date, withEmail = false) =>
     runOneTick(getDb(), {
       now: () => at,
       fetchImpl,
       fetchSpacingMs: 0,
       defaultPollIntervalSeconds: 300,
-      maxSmsPerTick,
-      logger: (msg, extra) => logs.push({ msg, extra }),
+      maxSmsPerTick: 10,
+      logger: () => {},
       dispatchDeps: {
         smsDeps: {
           fetchImpl: (async () => {
@@ -95,7 +94,6 @@ describe('held alerts and alert records: cases the reviews found untested', () =
     smsScript = []
     emailStatus = 200
     emailCalls = 0
-    logs = []
     __resetProviderRefusalForTests()
     __resetPendingAlertsForTests()
     dir = mkdtempSync(join(tmpdir(), 'campscout-gaps-'))
@@ -153,6 +151,7 @@ describe('held alerts and alert records: cases the reviews found untested', () =
     await run(sites({ A1: 'Available', B2: 'Available' }), later(900), true)
 
     expect(rows()).toHaveLength(2)
+    expect(emailCalls).toBe(1)
     const sent = row('A1')
     expect(sent?.id).toBe(failed?.id)
     expect(sent).toMatchObject({ deliveryStatus: 'sent', channel: 'sms+email' })
