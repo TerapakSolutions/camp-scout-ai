@@ -171,7 +171,7 @@ export default function WatchesPage() {
               <div className="text-xs text-gray-400">
                 {w.lastPolledAt
                   ? `Last checked ${new Date(w.lastPolledAt).toLocaleString()} · ${w.lastPollStatus ?? ''}`
-                  : 'Not checked yet'}
+                  : `Not checked yet${w.lastPollStatus ? ` · ${w.lastPollStatus}` : ''}`}
               </div>
             </div>
             <div className="flex gap-2">
