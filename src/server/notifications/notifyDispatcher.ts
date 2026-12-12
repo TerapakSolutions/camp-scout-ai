@@ -19,6 +19,7 @@ import { emailConfigured, sendEmail, type SendEmailDeps } from './emailSender.js
 import { pushoverConfigured, sendPushover, type SendPushoverDeps } from './pushoverSender.js'
 import { redactContactInfo } from './redactContact.js'
 import { worthRetryingStatus } from './sendTimeout.js'
+import { noteSendFailure } from './providerAccountAlert.js'
 
 /** Global kill-switch: set WATCH_SMS_ENABLED=false to stop all SMS sends. */
 function smsSendingEnabled(): boolean {
@@ -54,6 +55,8 @@ export interface DispatchDeps {
   pushoverDeps?: SendPushoverDeps
   /** Override deep-link builder (Phase 2 RC uses a different one). */
   deepLinkFor?: (platform: string, siteId: string) => string
+  /** The time now, in ms. Used to space out the owner's alert about a rejected account. */
+  now?: () => number
 }
 
 function deepLinkForMatch(watch: WatchRow, siteId: string, deps: DispatchDeps): string {
@@ -133,6 +136,7 @@ export async function dispatchMatches(
   matches: WatchMatch[],
   deps: DispatchDeps = {},
 ): Promise<DispatchResult> {
+  const now = deps.now ?? Date.now
   const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, unconfirmed: 0, worthRetrying: 0, errors: [] }
   if (matches.length === 0) return result
 
@@ -176,14 +180,20 @@ export async function dispatchMatches(
     const res = await sendSms(owner.phone as string, body, deps.smsDeps)
     firedChannels.push('sms')
     if (res.ok) result.sent += 1
-    else recordFailure(result, 'sms', res)
+    else {
+      recordFailure(result, 'sms', res)
+      noteSendFailure('sms', res.status, now())
+    }
   }
   if (canEmail) {
     const subject = `🏕 Cancellation alert: ${watch.campgroundName}`
     const res = await sendEmail(owner.email as string, subject, body, deps.emailDeps)
     firedChannels.push('email')
     if (res.ok) result.sent += 1
-    else recordFailure(result, 'email', res)
+    else {
+      recordFailure(result, 'email', res)
+      noteSendFailure('email', res.status, now())
+    }
   }
   if (canPush) {
     const res = await sendPushover(

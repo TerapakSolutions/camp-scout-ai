@@ -28,6 +28,7 @@ const { handleAvailabilityRoute } = require('../src/server/api/availabilityRoute
 const { startWatchScheduler } = require('../src/server/availability/scheduler.ts')
 const { setProviderRefusalAlert } = require('../src/server/availability/providerRefusal.ts')
 const { pushoverConfigured, sendPushover } = require('../src/server/notifications/pushoverSender.ts')
+const { setProviderAccountAlert } = require('../src/server/notifications/providerAccountAlert.ts')
 const { getDb } = require('../src/server/db/index.ts')
 const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 
@@ -174,6 +175,8 @@ server.listen(PORT, '0.0.0.0', () => {
   // Tell the owner when a booking site refuses us. Unconfigured, a refusal is only logged.
   if (pushoverConfigured()) {
     setProviderRefusalAlert((message) => sendPushover(message, { title: 'Camp Scout: booking site refused us' }))
+    // Tell the owner when a text or email provider rejects our key or account.
+    setProviderAccountAlert((message) => sendPushover(message, { title: 'Camp Scout: alerts are failing' }))
   }
 
   // Availability watcher: only in prod (WATCHER_ENABLED), started AFTER the
