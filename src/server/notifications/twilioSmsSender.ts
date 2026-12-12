@@ -3,7 +3,7 @@
  * need exactly one endpoint). Credentials come from env secrets set on the Fly
  * `campscout` app: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER.
  */
-import { notifyErrorMessage, notifySignal } from './sendTimeout.js'
+import { notifyErrorMessage, notifySignal, refusedByStatus, requestNeverLeft } from './sendTimeout.js'
 
 export interface SendSmsResult {
   ok: boolean
@@ -13,6 +13,11 @@ export interface SendSmsResult {
   /** Twilio's initial message state (e.g. 'queued', 'accepted') — NOT delivery. */
   messageStatus?: string
   errorCode?: number | null
+  /**
+   * On a failure: true when Twilio certainly did not accept the message (it answered with an
+   * error status, or the request never left). Absent means it MAY have been delivered.
+   */
+  refused?: boolean
 }
 
 export interface SendSmsDeps {
@@ -117,10 +122,10 @@ export async function sendSms(
   const messagingServiceSid = deps.messagingServiceSid ?? process.env.TWILIO_MESSAGING_SERVICE_SID
 
   if (!accountSid || !authToken || (!fromNumber && !messagingServiceSid)) {
-    return { ok: false, error: 'Twilio not configured (need SID/token + from or messaging service)' }
+    return { ok: false, refused: true, error: 'Twilio not configured (need SID/token + from or messaging service)' }
   }
   const toNumber = toE164(to)
-  if (!toNumber) return { ok: false, error: 'missing recipient phone' }
+  if (!toNumber) return { ok: false, refused: true, error: 'missing recipient phone' }
 
   const url = `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`
   // Prefer the Messaging Service (A2P campaign path); fall back to the raw From.
@@ -152,6 +157,7 @@ export async function sendSms(
       return {
         ok: false,
         status: res.status,
+        refused: refusedByStatus(res.status),
         error: data.message || `HTTP ${res.status}`,
         errorCode: data.code ?? null,
       }
@@ -164,6 +170,6 @@ export async function sendSms(
       errorCode: data.error_code ?? null,
     }
   } catch (err) {
-    return { ok: false, error: notifyErrorMessage(err, 'Twilio', deps.timeoutMs) }
+    return { ok: false, refused: requestNeverLeft(err), error: notifyErrorMessage(err, 'Twilio', deps.timeoutMs) }
   }
 }

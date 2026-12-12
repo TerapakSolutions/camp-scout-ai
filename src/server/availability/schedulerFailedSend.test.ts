@@ -20,6 +20,8 @@ describe('an alert that failed to send', () => {
   let smsAttempts: number
   let smsWorks: boolean
   let smsTimesOut: boolean
+  /** What the next text sends do, in order; when empty, the flags above decide. */
+  let smsScript: Array<'ok' | 'refuse' | 'timeout' | 'reset' | 'unreachable'>
   let delivered: string[]
   let logs: Array<{ msg: string; extra?: Record<string, unknown> }>
   const start = new Date('2026-12-11T18:00:00Z')
@@ -39,9 +41,14 @@ describe('an alert that failed to send', () => {
     smsDeps: {
       fetchImpl: (async (_url: string, init: RequestInit) => {
         smsAttempts += 1
-        if (smsTimesOut) throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })
+        const next = smsScript.shift() ?? (smsTimesOut ? 'timeout' : smsWorks ? 'ok' : 'refuse')
+        // What Node's fetch throws when the connection drops after the request was written, and
+        // when nothing is listening: TypeError('fetch failed') with the socket error as its cause.
+        if (next === 'reset') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } })
+        if (next === 'unreachable') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } })
+        if (next === 'timeout') throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })
         // The error body Twilio documents for a failed request: { code, message, more_info, status }.
-        if (!smsWorks) {
+        if (next === 'refuse') {
           return {
             ok: false,
             status: 503,
@@ -79,6 +86,7 @@ describe('an alert that failed to send', () => {
     smsAttempts = 0
     smsWorks = true
     smsTimesOut = false
+    smsScript = []
     delivered = []
     logs = []
     __resetProviderRefusalForTests()
@@ -300,50 +308,176 @@ describe('an alert that failed to send', () => {
     })
   })
 
-  it('is not retried when one channel got through', async () => {
-    getDb().update(userSettings).set({ emailEnabled: true, email: 'camper@example.com' }).run()
-    let emails = 0
-    const withEmail = (fetchImpl: typeof fetch, at: Date) =>
-      runOneTick(getDb(), {
-        now: () => at,
-        fetchImpl,
-        fetchSpacingMs: 0,
-        defaultPollIntervalSeconds: 300,
-        logger: (msg, extra) => logs.push({ msg, extra }),
-        dispatchDeps: {
-          ...dispatchDeps(),
-          emailDeps: {
-            apiKey: 're_test',
-            from: 'alerts@example.com',
-            fetchImpl: (async () => {
-              emails += 1
-              return { ok: true, status: 200, json: async () => ({ id: 'em_1' }) }
-            }) as unknown as typeof fetch,
-          },
-        },
-      })
-    await withEmail(site('Reserved'), start)
-    smsWorks = false
-    await withEmail(site('Available'), later(300)) // the text fails, the email is sent
-    expect(emails).toBe(1)
-    expect(smsAttempts).toBe(1)
-    expect(pendingAlertCount()).toBe(0)
-    for (let i = 1; i <= 5; i += 1) await withEmail(site('Available'), later(300 + 30 * i))
-    expect(emails).toBe(1)
-    expect(smsAttempts).toBe(1)
-  })
+  // A send can fail on our side after the provider accepted it: the request timed out, or the
+  // connection dropped. Sending again could alert the camper twice, so only a send the provider
+  // REFUSED, or one that never left, is retried.
+  describe('a send that may have been delivered', () => {
+    it('is not retried when the send timed out', async () => {
+      await run(site('Reserved'), start)
+      smsTimesOut = true
+      await run(site('Available'), later(300))
+      expect(smsAttempts).toBe(1)
+      expect(pendingAlertCount()).toBe(0)
+      for (let i = 1; i <= 5; i += 1) await run(site('Available'), later(300 + 30 * i))
+      expect(smsAttempts).toBe(1)
+      expect(logs.filter((l) => l.msg === 'watch_alert_send_not_retried')).toHaveLength(1)
+    })
 
-  // A request that timed out may still have been accepted by the provider. Sending it again
-  // could text the camper twice, so it is not retried.
-  it('is not retried when the send timed out', async () => {
-    await run(site('Reserved'), start)
-    smsTimesOut = true
-    await run(site('Available'), later(300))
-    expect(smsAttempts).toBe(1)
-    expect(pendingAlertCount()).toBe(0)
-    for (let i = 1; i <= 5; i += 1) await run(site('Available'), later(300 + 30 * i))
-    expect(smsAttempts).toBe(1)
-    expect(logs.filter((l) => l.msg === 'watch_alert_send_not_retried')).toHaveLength(1)
+    it('is not retried when the connection dropped after the request was sent', async () => {
+      await run(site('Reserved'), start)
+      smsScript = ['reset']
+      await run(site('Available'), later(300))
+      for (let i = 1; i <= 5; i += 1) await run(site('Available'), later(300 + 30 * i))
+      expect(smsAttempts).toBe(1)
+      expect(pendingAlertCount()).toBe(0)
+    })
+
+    it('is retried when the provider could not be reached at all', async () => {
+      await run(site('Reserved'), start)
+      smsScript = ['unreachable']
+      await run(site('Available'), later(300))
+      expect(pendingAlertCount()).toBe(1)
+      await run(site('Available'), later(330))
+      expect(smsAttempts).toBe(2)
+      expect(delivered).toHaveLength(1)
+    })
+
+    it('is recorded as unconfirmed, and that record blocks a later send for the same night', async () => {
+      await run(site('Reserved'), start)
+      smsScript = ['timeout']
+      await run(site('Available'), later(300))
+      expect(rows()).toHaveLength(1)
+      expect(rows()[0].deliveryStatus).toBe('unconfirmed')
+      // The night is taken and frees again. The camper may already have the text.
+      await run(site('Reserved'), later(600))
+      await run(site('Available'), later(900))
+      expect(smsAttempts).toBe(1)
+      expect(rows()[0].deliveryStatus).toBe('unconfirmed')
+    })
+
+    it('ends a held copy of the same alert too', async () => {
+      await freeWhileProviderDown() // attempt 1 is refused; the alert is held
+      await run(site('Reserved'), later(600), 0) // taken; no room to send, so it stays held
+      // It frees again. The held retry is refused; the send for the fresh find times out.
+      smsScript = ['refuse', 'timeout']
+      smsWorks = true
+      await run(site('Available'), later(900))
+      expect(smsAttempts).toBe(3)
+      expect(pendingAlertCount()).toBe(0)
+      for (let i = 1; i <= 5; i += 1) await run(site('Available'), later(900 + 30 * i))
+      expect(smsAttempts).toBe(3)
+      expect(delivered).toEqual([])
+    })
+
+    describe('with a second channel', () => {
+      let emailScript: Array<'ok' | 'refuse' | 'timeout'>
+      let emails: number
+      let pushScript: Array<'ok' | 'stalled-body' | 'timeout'>
+      let pushes: number
+      const withChannels = (fetchImpl: typeof fetch, at: Date, push = false) =>
+        runOneTick(getDb(), {
+          now: () => at,
+          fetchImpl,
+          fetchSpacingMs: 0,
+          defaultPollIntervalSeconds: 300,
+          logger: (msg, extra) => logs.push({ msg, extra }),
+          dispatchDeps: {
+            ...dispatchDeps(),
+            emailDeps: {
+              apiKey: 're_test',
+              from: 'alerts@example.com',
+              fetchImpl: (async () => {
+                emails += 1
+                const next = emailScript.shift() ?? 'ok'
+                if (next === 'timeout') throw Object.assign(new Error('timeout'), { name: 'TimeoutError' })
+                if (next === 'refuse') return { ok: false, status: 422, json: async () => ({ message: 'invalid' }) }
+                return { ok: true, status: 200, json: async () => ({ id: 'em_1' }) }
+              }) as unknown as typeof fetch,
+            },
+            ...(push
+              ? {
+                  pushoverDeps: {
+                    appToken: 'app',
+                    userKey: 'user',
+                    fetchImpl: (async () => {
+                      pushes += 1
+                      const next = pushScript.shift() ?? 'ok'
+                      if (next === 'timeout') throw Object.assign(new Error('timeout'), { name: 'TimeoutError' })
+                      // Pushover answered 200 (it has the message) and the body never arrived.
+                      if (next === 'stalled-body') {
+                        return { ok: true, status: 200, json: async () => Promise.reject(new Error('aborted')) }
+                      }
+                      return { ok: true, status: 200, json: async () => ({ status: 1 }) }
+                    }) as unknown as typeof fetch,
+                  },
+                }
+              : {}),
+          },
+        })
+
+      beforeEach(() => {
+        emailScript = []
+        emails = 0
+        pushScript = []
+        pushes = 0
+        getDb().update(userSettings).set({ emailEnabled: true, email: 'camper@example.com' }).run()
+      })
+
+      it('is not retried when one channel got through', async () => {
+        await withChannels(site('Reserved'), start)
+        smsWorks = false
+        await withChannels(site('Available'), later(300)) // the text is refused, the email is sent
+        expect(emails).toBe(1)
+        expect(smsAttempts).toBe(1)
+        expect(pendingAlertCount()).toBe(0)
+        for (let i = 1; i <= 5; i += 1) await withChannels(site('Available'), later(300 + 30 * i))
+        expect(emails).toBe(1)
+        expect(smsAttempts).toBe(1)
+      })
+
+      it('is not retried when one channel was refused and the other timed out', async () => {
+        await withChannels(site('Reserved'), start)
+        smsWorks = false
+        emailScript = ['timeout']
+        await withChannels(site('Available'), later(300))
+        for (let i = 1; i <= 5; i += 1) await withChannels(site('Available'), later(300 + 30 * i))
+        expect(smsAttempts).toBe(1)
+        expect(emails).toBe(1)
+        expect(rows()[0].deliveryStatus).toBe('unconfirmed')
+      })
+
+      it('is retried when both channels were refused', async () => {
+        await withChannels(site('Reserved'), start)
+        smsWorks = false
+        emailScript = ['refuse']
+        await withChannels(site('Available'), later(300))
+        expect(rows()[0].deliveryStatus).toBe('failed')
+        expect(pendingAlertCount()).toBe(1)
+        smsWorks = true
+        await withChannels(site('Available'), later(330))
+        expect(delivered).toHaveLength(1)
+        expect(emails).toBe(2)
+      })
+
+      it('is not retried when a push was accepted and its reply never arrived', async () => {
+        getDb().update(userSettings).set({ smsEnabled: false, emailEnabled: false }).run()
+        await withChannels(site('Reserved'), start, true)
+        pushScript = ['stalled-body']
+        await withChannels(site('Available'), later(300), true)
+        for (let i = 1; i <= 5; i += 1) await withChannels(site('Available'), later(300 + 30 * i), true)
+        expect(pushes).toBe(1)
+        expect(rows()[0].deliveryStatus).toBe('unconfirmed')
+      })
+
+      it('is not retried when a push timed out', async () => {
+        getDb().update(userSettings).set({ smsEnabled: false, emailEnabled: false }).run()
+        await withChannels(site('Reserved'), start, true)
+        pushScript = ['timeout']
+        await withChannels(site('Available'), later(300), true)
+        for (let i = 1; i <= 5; i += 1) await withChannels(site('Available'), later(300 + 30 * i), true)
+        expect(pushes).toBe(1)
+      })
+    })
   })
 
   describe('the record of a send', () => {
@@ -356,6 +490,15 @@ describe('an alert that failed to send', () => {
       expect(second).toMatchObject({ sent: 1, skipped: 0, failed: 0 })
       expect(rows()).toHaveLength(1)
       expect(rows()[0].deliveryStatus).toBe('sent')
+    })
+
+    it('the record carries the time of the send that got through', async () => {
+      smsWorks = false
+      await dispatchMatches(getDb(), watchRow(), [match], dispatchDeps())
+      getDb().update(alertsSent).set({ sentAt: '2026-01-01T00:00:00.000Z' }).run()
+      smsWorks = true
+      await dispatchMatches(getDb(), watchRow(), [match], dispatchDeps())
+      expect(rows()[0].sentAt > '2026-12-01').toBe(true)
     })
 
     it('a sent record still blocks a repeat', async () => {

@@ -279,22 +279,28 @@ export async function runOneTick(
       log('watch_alerts_failed', { watchId, failed: disp.failed, errors: disp.errors })
     }
     if (disp.sent > 0 || disp.failed === 0) return
-    // Reached nobody. A request that timed out may still have been accepted by the provider, so
-    // sending it again could alert the camper twice: that one is not retried.
-    if (disp.timedOut > 0) {
-      log('watch_alert_send_not_retried', { watchId, reason: 'timed out', alerts: matches.length })
+    /** Stop holding these alerts: an alert can be held and also found again in the same tick. */
+    const dropHeld = (alerts: HeldAlert[]): void => {
+      const keys = new Set(alerts.map((a) => slotKey(a.match)))
+      const left = (pendingAlerts.get(watchId) ?? []).filter((h) => !keys.has(slotKey(h.match)))
+      if (left.length > 0) pendingAlerts.set(watchId, left)
+      else pendingAlerts.delete(watchId)
+    }
+    // No send was confirmed. If any channel's send may still have been delivered (a timeout, a
+    // dropped connection), sending again could alert the camper twice: it is not retried, and
+    // a copy of it that is still held is dropped too.
+    if (disp.unconfirmed > 0) {
+      log('watch_alert_send_not_retried', { watchId, reason: 'may have been delivered', alerts: matches.length })
+      dropHeld(attempted)
       return
     }
-    // Otherwise hold it and try again on the next tick, a bounded number of times per alert.
+    // Every channel refused it: hold it and try again on the next tick, a bounded number of
+    // times per alert.
     const retry = attempted.filter((a) => a.attempts < MAX_ALERT_SEND_ATTEMPTS)
     const spent = attempted.filter((a) => a.attempts >= MAX_ALERT_SEND_ATTEMPTS)
     if (spent.length > 0) {
       log('watch_alert_send_gave_up', { watchId, attempts: MAX_ALERT_SEND_ATTEMPTS, alerts: spent.length })
-      // An alert can be held and also found again in the same tick. Giving up on it ends both.
-      const spentKeys = new Set(spent.map((a) => slotKey(a.match)))
-      const left = (pendingAlerts.get(watchId) ?? []).filter((h) => !spentKeys.has(slotKey(h.match)))
-      if (left.length > 0) pendingAlerts.set(watchId, left)
-      else pendingAlerts.delete(watchId)
+      dropHeld(spent)
     }
     const dropped = holdAlert(watchId, retry)
     if (dropped > 0) log('watch_pending_alert_dropped', { watchId, dropped })

@@ -77,7 +77,7 @@ describe('watch tick with a hung notification provider', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('finishes the tick, records the alert as failed, and logs the failure', async () => {
+  it('finishes the tick, records the alert as unconfirmed, and logs the failure', async () => {
     const db = getDb()
     const logs: Array<{ msg: string; extra?: Record<string, unknown> }> = []
 
@@ -104,7 +104,9 @@ describe('watch tick with a hung notification provider', () => {
 
     const rows = db.select().from(alertsSent).all()
     expect(rows).toHaveLength(1)
-    expect(rows[0].deliveryStatus).toBe('failed')
+    // A send that timed out may have been accepted by the provider, so it is recorded as
+    // unconfirmed (which blocks a repeat), not as failed (which allows one).
+    expect(rows[0].deliveryStatus).toBe('unconfirmed')
 
     const failed = logs.find((l) => l.msg === 'watch_alerts_failed')
     expect(failed).toBeDefined()

@@ -7,7 +7,7 @@
  * NOTE: currently a single recipient (the configured user key). Fine for a
  * single-user deployment; per-user keys would move USER_KEY into user_settings.
  */
-import { notifyErrorMessage, notifySignal } from './sendTimeout.js'
+import { notifyErrorMessage, notifySignal, refusedByStatus, requestNeverLeft } from './sendTimeout.js'
 
 export interface SendPushoverDeps {
   fetchImpl?: typeof fetch
@@ -21,6 +21,11 @@ export interface SendPushoverResult {
   ok: boolean
   status?: number
   error?: string
+  /**
+   * On a failure: true when the provider certainly did not accept the message (it answered with
+   * an error status, or the request never left). Absent means it MAY have been delivered.
+   */
+  refused?: boolean
 }
 
 export function pushoverConfigured(deps: SendPushoverDeps = {}): boolean {
@@ -38,8 +43,8 @@ export async function sendPushover(
   const token = deps.appToken ?? process.env.PUSHOVER_APP_TOKEN
   const user = deps.userKey ?? process.env.PUSHOVER_USER_KEY
 
-  if (!token || !user) return { ok: false, error: 'Pushover not configured (need app token + user key)' }
-  if (!message) return { ok: false, error: 'missing message' }
+  if (!token || !user) return { ok: false, refused: true, error: 'Pushover not configured (need app token + user key)' }
+  if (!message) return { ok: false, refused: true, error: 'missing message' }
 
   const form = new URLSearchParams({ token, user, message })
   if (opts.title) form.set('title', opts.title)
@@ -55,10 +60,16 @@ export async function sendPushover(
     })
     const data = (await res.json().catch(() => ({}))) as { status?: number; errors?: string[] }
     if (!res.ok || data.status !== 1) {
-      return { ok: false, status: res.status, error: data.errors?.join(', ') || `HTTP ${res.status}` }
+      // A 200 whose body is missing or not `status: 1` is not a refusal: Pushover may have the push.
+      return {
+        ok: false,
+        status: res.status,
+        refused: refusedByStatus(res.status),
+        error: data.errors?.join(', ') || `HTTP ${res.status}`,
+      }
     }
     return { ok: true, status: res.status }
   } catch (err) {
-    return { ok: false, error: notifyErrorMessage(err, 'Pushover', deps.timeoutMs) }
+    return { ok: false, refused: requestNeverLeft(err), error: notifyErrorMessage(err, 'Pushover', deps.timeoutMs) }
   }
 }
