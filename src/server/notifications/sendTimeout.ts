@@ -31,6 +31,12 @@ export function notifyErrorMessage(err: unknown, provider: string, timeoutMs: nu
  * Socket errors that mean no connection was made, so the provider never saw the request: nothing
  * listening, the name did not resolve, no route to the address, or the connection attempt itself
  * timed out.
+ *
+ * Measured 2026-12-11 with a real fetch (Node 26): the connection-attempt timeout
+ * (UND_ERR_CONNECT_TIMEOUT) arrives after about 10.3 s. The default bound on a send is 10 s
+ * (DEFAULT_NOTIFY_TIMEOUT_MS), so for an address that swallows packets the bound fires first and
+ * the send ends as a timeout, which is NOT a refusal. That entry only matters when a caller sets
+ * a longer bound.
  */
 const NEVER_CONNECTED = new Set([
   'ECONNREFUSED',
@@ -42,9 +48,11 @@ const NEVER_CONNECTED = new Set([
 ])
 
 /**
- * True when a thrown request error means the request never reached the provider (nothing
- * listening, or the name did not resolve). Anything else, a timeout or a connection that dropped
- * part-way, may have happened AFTER the provider accepted the message.
+ * True when a thrown request error means the request never reached the provider: one of the
+ * NEVER_CONNECTED codes, on the error or on its cause (fetch throws TypeError('fetch failed') with
+ * the socket error as the cause; for a name with several addresses the cause is an AggregateError
+ * that carries the same code). Anything else, a timeout or a connection that dropped part-way,
+ * may have happened AFTER the provider accepted the message.
  */
 export function requestNeverLeft(err: unknown): boolean {
   const code = (e: unknown) => (e as { code?: unknown } | null)?.code
@@ -59,6 +67,10 @@ const GATEWAY_ERRORS = new Set([502, 504])
  * On a failed send: true when the provider certainly did not accept the message, because it
  * answered with an error status. Only such a send is safe to repeat. A gateway error (502, 504)
  * is not certain: the message may have been accepted behind the proxy.
+ *
+ * 503 stays a refusal on purpose. It is what a provider answers when it is down or shedding load,
+ * the case a retry exists for. A proxy can also answer 503 after its upstream accepted a request;
+ * that risk is accepted (an alert may then be sent up to 3 times).
  */
 export function refusedByStatus(status: number): boolean {
   return status >= 400 && !GATEWAY_ERRORS.has(status)

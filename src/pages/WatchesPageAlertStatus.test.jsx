@@ -35,7 +35,8 @@ describe('how an alert outcome reads on the Watches page', () => {
   it.each([
     ['sent', /· sent$/],
     ['failed', /· could not be sent$/],
-    ['unconfirmed', /· sent, delivery not confirmed$/],
+    // Nobody knows whether it arrived, and the watcher will not send it again, so say what to do.
+    ['unconfirmed', /· may not have arrived, check the booking site$/],
     ['skipped', /· not sent: no alert method was set up$/],
   ])('says a %s alert in plain words', async (status, expected) => {
     watchClient.listAlerts.mockResolvedValue([alert('a', status)])
