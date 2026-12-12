@@ -1,9 +1,20 @@
 /**
+ * How long Node takes to give up on a connection that never forms (an address that swallows
+ * packets), with a little room. Node's own limit is 10 s; measured 2026-12-12 with a real fetch
+ * on Node 20.20.2 and Node 26.13.1, the error (UND_ERR_CONNECT_TIMEOUT) arrived at about 10.53 s.
+ */
+export const CONNECT_GIVE_UP_MS = 10_600
+
+/**
  * Bound on every notification provider request (Twilio, Resend, Pushover). Without it, one
  * provider that accepts the connection and never answers hangs the send, and with it the whole
  * watcher tick: the scheduler skips ticks while one is running, so alerts stop for every watch.
+ *
+ * It must be LONGER than CONNECT_GIVE_UP_MS. When a connection never forms, Node's own error
+ * says so, and that send is safe to retry. If this bound fired first (it was 10 s), the same
+ * send ended as a plain timeout, which may have been delivered, is not retried, and is lost.
  */
-export const DEFAULT_NOTIFY_TIMEOUT_MS = 10_000
+export const DEFAULT_NOTIFY_TIMEOUT_MS = 12_000
 
 /**
  * Signal for one provider request. It bounds the request; a body read that times out after a 2xx
@@ -32,11 +43,9 @@ export function notifyErrorMessage(err: unknown, provider: string, timeoutMs: nu
  * listening, the name did not resolve, no route to the address, or the connection attempt itself
  * timed out.
  *
- * Measured 2026-12-11 with a real fetch (Node 26): the connection-attempt timeout
- * (UND_ERR_CONNECT_TIMEOUT) arrives after about 10.3 s. The default bound on a send is 10 s
- * (DEFAULT_NOTIFY_TIMEOUT_MS), so for an address that swallows packets the bound fires first and
- * the send ends as a timeout, which is NOT a refusal. That entry only matters when a caller sets
- * a longer bound.
+ * The connection-attempt timeout (UND_ERR_CONNECT_TIMEOUT) arrives after CONNECT_GIVE_UP_MS.
+ * The default bound on a send is longer than that, so for an address that swallows packets
+ * this error arrives first and the send counts as never having left.
  */
 const NEVER_CONNECTED = new Set([
   'ECONNREFUSED',

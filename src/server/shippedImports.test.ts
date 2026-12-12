@@ -23,7 +23,9 @@ describe('what the server loads at run time', () => {
   /**
    * `text` with its comments blanked out. It reads one character at a time and knows strings, so
    * comment marks inside a string (a web address such as 'https://*.example.com') stay as text.
-   * A regular expression that holds a quote can confuse it; that errs toward reading more.
+   * It does not parse regular expressions. One that ends in an escaped slash, such as
+   * /https?:\/\//, is handled: `//` straight after a backslash is not a comment. One that holds a
+   * quote can still confuse it for the rest of that line, and it may then read less or more.
    */
   const withoutComments = (text: string): string => {
     let out = ''
@@ -38,7 +40,7 @@ describe('what the server loads at run time', () => {
         }
         if (text[i] === quote || (quote !== '`' && text[i] === '\n')) quote = ''
         out += text[i]
-      } else if (two === '//') {
+      } else if (two === '//' && text[i - 1] !== '\\') {
         while (i < text.length && text[i] !== '\n') i += 1
         out += '\n'
       } else if (two === '/*') {
@@ -143,6 +145,12 @@ describe('what the server loads at run time', () => {
       "const c = 'https://example.com'; const d = require('./same-line.js')",
     ].join('\n')
     expect(runtimeImports(text)).toEqual(['./after-string.js', './after-doc.js', './same-line.js'])
+  })
+
+  it('still sees a load that follows a regular expression ending in an escaped slash', () => {
+    const text = "const web = /^https?:\\/\\//.test(u) ? require('./after-regex.js') : null"
+    expect(text).toContain('\\/\\//')
+    expect(runtimeImports(text)).toEqual(['./after-regex.js'])
   })
 
   it('skips a load that is only written in a comment or a type', () => {
