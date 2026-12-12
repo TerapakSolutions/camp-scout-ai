@@ -15,7 +15,8 @@ export const SILENT_FAILURES_BEFORE_PAUSE = 5
 /** At most one alert per platform in this long, however many refusals arrive. */
 export const ALERT_MIN_INTERVAL_MS = 60 * 60_000
 
-export type RefusalSeenBy = 'page' | 'watcher'
+/** What made the call that was refused. Used as is in the log and in the owner's alert. */
+export type RefusalSeenBy = 'page' | 'watcher' | 'new-watch check'
 
 export interface ProviderResult {
   ok: boolean

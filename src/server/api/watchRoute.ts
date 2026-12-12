@@ -95,8 +95,9 @@ function lastAllowedEndDay(now: number): string {
 /** undefined = not given; null = given and not acceptable. */
 function parseMinNights(raw: unknown): number | null | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined
-  // Number() alone accepts true, "0x10" and [3]. Only a number or plain digits is a night count.
-  if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d{1,3}$/.test(raw))) return null
+  // Number() alone accepts true, "0x10" and [3]. Only a number, or digits written the ordinary
+  // way (no leading zero), is a night count.
+  if (typeof raw !== 'number' && !(typeof raw === 'string' && /^[1-9]\d{0,2}$/.test(raw))) return null
   const value = Number(raw)
   return Number.isInteger(value) && value >= 1 && value <= MAX_MIN_NIGHTS ? value : null
 }
@@ -301,9 +302,9 @@ export async function handleWatchRoutes(
         // status is reported: status 0 also means "no call was made" (a bad id, a missing key),
         // and that must never count toward a pause.
         if (check.reason === 'ok') {
-          noteProviderResult(platform, { ok: true }, 'page', clock())
+          noteProviderResult(platform, { ok: true }, 'new-watch check', clock())
         } else if (check.status > 0) {
-          noteProviderResult(platform, { ok: false, status: check.status }, 'page', clock())
+          noteProviderResult(platform, { ok: false, status: check.status }, 'new-watch check', clock())
         }
         if (check.reason === 'not_found') {
           sendJson(res, 400, {
