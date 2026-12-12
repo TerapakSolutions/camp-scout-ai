@@ -38,9 +38,9 @@ function fetchMonthFor(
 }
 import { dispatchMatches, type DispatchDeps } from '../notifications/notifyDispatcher.js'
 import { isProviderPaused, noteProviderResult } from './providerRefusal.js'
+import { PAUSED_POLL_STATUS } from './watchStatusText.js'
 
-/** Shown on a watch that was skipped because its booking site refused us. */
-export const PAUSED_POLL_STATUS = 'paused: the booking site refused us; retrying soon'
+export { PAUSED_POLL_STATUS }
 
 export interface SchedulerOptions {
   tickMs?: number

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 
 import WatchesPage from './WatchesPage'
 import * as watchClient from '../api/watchClient'
-import { PAUSED_POLL_STATUS } from '../server/availability/scheduler'
+import { PAUSED_POLL_STATUS } from '../server/availability/watchStatusText'
 
 jest.mock('../api/watchClient')
 jest.mock('../components/WatchCampgroundPicker', () => function MockPicker() {
