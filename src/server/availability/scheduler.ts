@@ -160,19 +160,25 @@ function pollErrorMessage(status: number | undefined, readAnyMonth: boolean): st
  */
 const MAX_PENDING_WATCHES = 1_000
 const MAX_PENDING_MATCHES_PER_WATCH = 50
-const pendingAlerts = new Map<string, WatchMatch[]>()
+/** A held alert, with how many times sending it has failed on every channel. */
+interface HeldAlert {
+  match: WatchMatch
+  attempts: number
+}
+const pendingAlerts = new Map<string, HeldAlert[]>()
+const slotKey = (match: WatchMatch) => `${match.siteId}|${match.date}`
 
 /**
- * How many times one watch's alert is sent before giving up, when every channel fails. A send
- * that fails is held and tried again on the next tick: the change that earned it is only ever
- * found once. Bounded, so a number that can never be reached is not texted forever.
+ * How many times one alert is sent before giving up, when every channel fails. A send that fails
+ * is held and tried again on the next tick: the change that earned it is only ever found once.
+ * Bounded, so a number that can never be reached is not texted forever. The count belongs to
+ * the alert (watch, site, night), not to the watch: one watch can have several alerts fail in a
+ * tick, and they must not use up each other's attempts.
  */
 export const MAX_ALERT_SEND_ATTEMPTS = 3
-const failedSendAttempts = new Map<string, number>()
 
 export function __resetPendingAlertsForTests(): void {
   pendingAlerts.clear()
-  failedSendAttempts.clear()
 }
 
 /** Watches with an alert waiting to be sent. */
@@ -180,15 +186,23 @@ export function pendingAlertCount(): number {
   return pendingAlerts.size
 }
 
+/** Failed attempts so far for an alert that is being held; 0 if it is not held. */
+function heldAttempts(watchId: string, match: WatchMatch): number {
+  const key = slotKey(match)
+  return pendingAlerts.get(watchId)?.find((h) => slotKey(h.match) === key)?.attempts ?? 0
+}
+
 /** Holds what fits. Returns how many alerts could not be held, and so are lost. */
-function holdAlert(watchId: string, matches: WatchMatch[]): number {
-  if (!pendingAlerts.has(watchId) && pendingAlerts.size >= MAX_PENDING_WATCHES) return matches.length
+function holdAlert(watchId: string, alerts: HeldAlert[]): number {
+  if (alerts.length === 0) return 0
+  if (!pendingAlerts.has(watchId) && pendingAlerts.size >= MAX_PENDING_WATCHES) return alerts.length
   const held = pendingAlerts.get(watchId) ?? []
   let dropped = 0
-  for (const match of matches) {
-    if (held.some((h) => h.siteId === match.siteId && h.date === match.date)) continue
-    if (held.length >= MAX_PENDING_MATCHES_PER_WATCH) dropped += 1
-    else held.push(match)
+  for (const alert of alerts) {
+    const existing = held.find((h) => slotKey(h.match) === slotKey(alert.match))
+    if (existing) existing.attempts = Math.max(existing.attempts, alert.attempts)
+    else if (held.length >= MAX_PENDING_MATCHES_PER_WATCH) dropped += 1
+    else held.push(alert)
   }
   pendingAlerts.set(watchId, held)
   return dropped
@@ -233,37 +247,57 @@ export async function runOneTick(
     return current && current.status === 'active' ? current : null
   }
 
-  /** Send now if this tick has room under its cap; otherwise hold for a later tick. */
-  const sendOrHold = async (watchId: string, matches: WatchMatch[]): Promise<void> => {
+  /**
+   * Send now if this tick has room under its cap; otherwise hold for a later tick. `attemptsSoFar`
+   * carries the failed attempts of alerts that were being held (by site and night).
+   */
+  const sendOrHold = async (
+    watchId: string,
+    matches: WatchMatch[],
+    attemptsSoFar: Map<string, number> = new Map(),
+  ): Promise<void> => {
     if (matches.length === 0) return
     const current = stillActive(watchId)
     if (!current) return
+    // An alert found again while it is still held keeps the attempts it has already used.
+    const withAttempts = (extra: number): HeldAlert[] =>
+      matches.map((match) => ({
+        match,
+        attempts: Math.max(attemptsSoFar.get(slotKey(match)) ?? 0, heldAttempts(watchId, match)) + extra,
+      }))
     if (summary.alertsSent >= maxSmsPerTick) {
-      const dropped = holdAlert(watchId, matches)
+      const dropped = holdAlert(watchId, withAttempts(0))
       log('watch_sms_cap_reached', { watchId, cap: maxSmsPerTick, held: pendingAlerts.size })
       if (dropped > 0) log('watch_pending_alert_dropped', { watchId, dropped })
       return
     }
+    const attempted = withAttempts(1)
     const disp = await dispatchMatches(db, current, matches, options.dispatchDeps)
     summary.alertsSent += disp.sent
     if (disp.sent > 0) log('watch_alerts_sent', { watchId, count: disp.sent })
     if (disp.failed > 0) {
       log('watch_alerts_failed', { watchId, failed: disp.failed, errors: disp.errors })
     }
-    // Reached nobody: hold it and try again on the next tick, a bounded number of times.
-    if (disp.sent === 0 && disp.failed > 0) {
-      const attempts = (failedSendAttempts.get(watchId) ?? 0) + 1
-      if (attempts >= MAX_ALERT_SEND_ATTEMPTS) {
-        failedSendAttempts.delete(watchId)
-        log('watch_alert_send_gave_up', { watchId, attempts })
-      } else {
-        failedSendAttempts.set(watchId, attempts)
-        const dropped = holdAlert(watchId, matches)
-        if (dropped > 0) log('watch_pending_alert_dropped', { watchId, dropped })
-      }
-    } else {
-      failedSendAttempts.delete(watchId)
+    if (disp.sent > 0 || disp.failed === 0) return
+    // Reached nobody. A request that timed out may still have been accepted by the provider, so
+    // sending it again could alert the camper twice: that one is not retried.
+    if (disp.timedOut > 0) {
+      log('watch_alert_send_not_retried', { watchId, reason: 'timed out', alerts: matches.length })
+      return
     }
+    // Otherwise hold it and try again on the next tick, a bounded number of times per alert.
+    const retry = attempted.filter((a) => a.attempts < MAX_ALERT_SEND_ATTEMPTS)
+    const spent = attempted.filter((a) => a.attempts >= MAX_ALERT_SEND_ATTEMPTS)
+    if (spent.length > 0) {
+      log('watch_alert_send_gave_up', { watchId, attempts: MAX_ALERT_SEND_ATTEMPTS, alerts: spent.length })
+      // An alert can be held and also found again in the same tick. Giving up on it ends both.
+      const spentKeys = new Set(spent.map((a) => slotKey(a.match)))
+      const left = (pendingAlerts.get(watchId) ?? []).filter((h) => !spentKeys.has(slotKey(h.match)))
+      if (left.length > 0) pendingAlerts.set(watchId, left)
+      else pendingAlerts.delete(watchId)
+    }
+    const dropped = holdAlert(watchId, retry)
+    if (dropped > 0) log('watch_pending_alert_dropped', { watchId, dropped })
   }
 
   /**
@@ -286,7 +320,8 @@ export async function runOneTick(
       }
       const openNow = new Map<string, WatchMatch[]>()
       const stillOpen: WatchMatch[] = []
-      for (const match of held) {
+      const attemptsSoFar = new Map<string, number>()
+      for (const { match, attempts } of held) {
         const monthKey = match.date.slice(0, 7)
         let candidates = openNow.get(monthKey)
         if (!candidates) {
@@ -307,14 +342,15 @@ export async function runOneTick(
           openNow.set(monthKey, candidates)
         }
         const openMatch = candidates.find((c) => c.siteId === match.siteId && c.date === match.date)
-        if (openMatch) stillOpen.push(openMatch)
+        if (openMatch) {
+          stillOpen.push(openMatch)
+          attemptsSoFar.set(slotKey(openMatch), attempts)
+        }
       }
       if (stillOpen.length < held.length) {
         log('watch_held_alert_stale', { watchId, held: held.length, stale: held.length - stillOpen.length })
       }
-      // Nothing left to send: a count of failed attempts for it must not carry to a later alert.
-      if (stillOpen.length === 0) failedSendAttempts.delete(watchId)
-      await sendOrHold(watchId, stillOpen)
+      await sendOrHold(watchId, stillOpen, attemptsSoFar)
     }
   }
 

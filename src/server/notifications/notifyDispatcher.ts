@@ -29,6 +29,11 @@ export interface DispatchResult {
   skipped: number
   failed: number
   /**
+   * How many of the failed sends were requests that timed out. The provider may have accepted
+   * such a request, so a caller must not treat it as "reached nobody".
+   */
+  timedOut: number
+  /**
    * One `channel: error` entry per failed send, so a caller can log WHY (e.g. a timeout). The
    * provider's HTTP status and error code are kept; phone numbers and emails are redacted.
    */
@@ -96,6 +101,8 @@ export function formatBatchMessage(
   return { body, deepLink: link }
 }
 
+const TIMED_OUT = / request timed out after \d+ms$/
+
 function recordFailure(
   result: DispatchResult,
   channel: string,
@@ -103,6 +110,8 @@ function recordFailure(
 ): void {
   result.failed += 1
   const error = failure.error ?? 'unknown error'
+  // The text notifyErrorMessage() gives a timed-out request (see sendTimeout.ts).
+  if (TIMED_OUT.test(error)) result.timedOut += 1
   const tags = [
     // A sender with no provider message already says `HTTP <status>`; don't repeat it.
     failure.status !== undefined && error !== `HTTP ${failure.status}` ? `HTTP ${failure.status}` : '',
@@ -118,7 +127,7 @@ export async function dispatchMatches(
   matches: WatchMatch[],
   deps: DispatchDeps = {},
 ): Promise<DispatchResult> {
-  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, errors: [] }
+  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, timedOut: 0, errors: [] }
   if (matches.length === 0) return result
 
   // Notify the watch's OWNER (per-user settings). Phase 2 will additionally gate
