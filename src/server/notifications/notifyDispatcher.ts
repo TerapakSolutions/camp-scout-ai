@@ -182,7 +182,7 @@ export async function dispatchMatches(
     if (res.ok) result.sent += 1
     else {
       recordFailure(result, 'sms', res)
-      noteSendFailure('sms', res.status, now())
+      noteSendFailure('sms', res.status, now(), res.errorCode)
     }
   }
   if (canEmail) {
@@ -192,7 +192,7 @@ export async function dispatchMatches(
     if (res.ok) result.sent += 1
     else {
       recordFailure(result, 'email', res)
-      noteSendFailure('email', res.status, now())
+      noteSendFailure('email', res.status, now(), res.errorName)
     }
   }
   if (canPush) {

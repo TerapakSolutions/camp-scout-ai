@@ -21,19 +21,54 @@ describe('what the server loads at run time', () => {
     })
 
   /**
+   * `text` with its comments blanked out. It reads one character at a time and knows strings, so
+   * comment marks inside a string (a web address such as 'https://*.example.com') stay as text.
+   * A regular expression that holds a quote can confuse it; that errs toward reading more.
+   */
+  const withoutComments = (text: string): string => {
+    let out = ''
+    let quote = ''
+    for (let i = 0; i < text.length; i += 1) {
+      const two = text.slice(i, i + 2)
+      if (quote) {
+        if (text[i] === '\\') {
+          out += two
+          i += 1
+          continue
+        }
+        if (text[i] === quote || (quote !== '`' && text[i] === '\n')) quote = ''
+        out += text[i]
+      } else if (two === '//') {
+        while (i < text.length && text[i] !== '\n') i += 1
+        out += '\n'
+      } else if (two === '/*') {
+        const end = text.indexOf('*/', i + 2)
+        const stop = end === -1 ? text.length : end + 2
+        out += text.slice(i, stop).replace(/[^\n]/g, ' ')
+        i = stop - 1
+      } else {
+        if (text[i] === "'" || text[i] === '"' || text[i] === '`') quote = text[i]
+        out += text[i]
+      }
+    }
+    return out
+  }
+
+  /**
    * Relative paths a file loads at run time: `import … from`, `export … from` (unless type-only),
-   * `import '…'`, and `require('…')` or `import('…')` of a written-out path.
+   * `import '…'`, and `require('…')` or `import('…')` of a written-out path. `typeof import('…')`
+   * is a type and is left out; any other `import('…')` counts, even in a type. That errs strict:
+   * the guard may object to a type, but it does not miss a load.
    */
   const runtimeImports = (text: string): string[] => {
-    const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-    const from = [...code.matchAll(/^(import|export)\b([^'"]*?)\bfrom\s+['"](\.[^'"]+)['"]/gm)]
+    const code = withoutComments(text)
+    const from = [...code.matchAll(/^\s*(import|export)\b([^'"]*?)\bfrom\s+['"](\.[^'"]+)['"]/gm)]
       .filter((m) => !/^\s+type\b/.test(m[2]))
       .map((m) => ({ at: m.index, spec: m[3] }))
-    const bare = [...code.matchAll(/^import\s+['"](\.[^'"]+)['"]/gm)].map((m) => ({ at: m.index, spec: m[1] }))
-    const called = [...code.matchAll(/\b(?:require|import)\(\s*['"](\.[^'"]+)['"]\s*\)/g)].map((m) => ({
-      at: m.index,
-      spec: m[1],
-    }))
+    const bare = [...code.matchAll(/^\s*import\s+['"](\.[^'"]+)['"]/gm)].map((m) => ({ at: m.index, spec: m[1] }))
+    const called = [...code.matchAll(/(typeof\s+)?\b(?:require|import)\(\s*['"](\.[^'"]+)['"]\s*\)/g)]
+      .filter((m) => !m[1])
+      .map((m) => ({ at: m.index, spec: m[2] }))
     return [...from, ...bare, ...called].sort((a, b) => a.at - b.at).map((m) => m.spec)
   }
 
@@ -95,6 +130,33 @@ describe('what the server loads at run time', () => {
       "import fs from 'node:fs'",
     ].join('\n')
     expect(runtimeImports(text)).toEqual(['../../shared/c.js', './e.js', './f.js', '../g.ts', './h.js'])
+  })
+
+  // A string can hold what looks like the start of a comment: a web address such as
+  // 'https://*.example.com' has both. Text after it must still be read.
+  it('still sees a load that follows a string holding comment marks', () => {
+    const text = [
+      "const csp = \"script-src 'self' https://*.example.com\"",
+      "const a = await import('./after-string.js')",
+      '/** A doc comment that closes the block the string seemed to open. */',
+      "const b = require('./after-doc.js')",
+      "const c = 'https://example.com'; const d = require('./same-line.js')",
+    ].join('\n')
+    expect(runtimeImports(text)).toEqual(['./after-string.js', './after-doc.js', './same-line.js'])
+  })
+
+  it('skips a load that is only written in a comment or a type', () => {
+    const text = [
+      "// const a = require('./line.js')",
+      "const x = 1 // was require('./trailing.js')",
+      '/*',
+      " * const b = require('./block.js')",
+      " import c from './block-import.js'",
+      ' */',
+      "/* inline */ const d = require('./real.js')",
+      "type T = typeof import('./type-only.js')",
+    ].join('\n')
+    expect(runtimeImports(text)).toEqual(['./real.js'])
   })
 
   it('finds .tsx and .jsx files written without an ending', () => {

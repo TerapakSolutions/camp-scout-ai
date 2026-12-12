@@ -17,6 +17,8 @@ export interface SendEmailDeps {
 
 export interface SendEmailResult {
   ok: boolean
+  /** Resend's short name for the error (for example `validation_error`), when it gave one. */
+  errorName?: string
   id?: string
   status?: number
   error?: string
@@ -57,13 +59,14 @@ export async function sendEmail(
       body: JSON.stringify({ from, to, subject, text }),
       signal: notifySignal(deps.timeoutMs),
     })
-    const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string }
+    const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string; name?: string }
     if (!res.ok) {
       return {
         ok: false,
         status: res.status,
         refused: refusedByStatus(res.status),
         error: data.message || `HTTP ${res.status}`,
+        errorName: typeof data.name === 'string' ? data.name : undefined,
       }
     }
     return { ok: true, status: res.status, id: data.id }
