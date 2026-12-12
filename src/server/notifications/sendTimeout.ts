@@ -27,8 +27,19 @@ export function notifyErrorMessage(err: unknown, provider: string, timeoutMs: nu
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Socket errors that mean no connection was made, so the provider never saw the request. */
-const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'])
+/**
+ * Socket errors that mean no connection was made, so the provider never saw the request: nothing
+ * listening, the name did not resolve, no route to the address, or the connection attempt itself
+ * timed out.
+ */
+const NEVER_CONNECTED = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
 
 /**
  * True when a thrown request error means the request never reached the provider (nothing
@@ -41,10 +52,14 @@ export function requestNeverLeft(err: unknown): boolean {
   return [code(err), code(cause)].some((c) => typeof c === 'string' && NEVER_CONNECTED.has(c))
 }
 
+/** Gateway errors: a proxy in front of the provider gave up, often after the provider took the message. */
+const GATEWAY_ERRORS = new Set([502, 504])
+
 /**
  * On a failed send: true when the provider certainly did not accept the message, because it
- * answered with an error status or the request never left. Only such a send is safe to repeat.
+ * answered with an error status. Only such a send is safe to repeat. A gateway error (502, 504)
+ * is not certain: the message may have been accepted behind the proxy.
  */
 export function refusedByStatus(status: number): boolean {
-  return status >= 400
+  return status >= 400 && !GATEWAY_ERRORS.has(status)
 }

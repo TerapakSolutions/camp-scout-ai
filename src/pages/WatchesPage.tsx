@@ -48,6 +48,19 @@ function StatusBadge({ status }: { status: Watch['status'] }) {
   )
 }
 
+
+/** The stored outcome of an alert, in words a camper can act on. */
+const ALERT_OUTCOMES: Record<string, string> = {
+  sent: 'sent',
+  failed: 'could not be sent',
+  unconfirmed: 'sent, delivery not confirmed',
+  skipped: 'not sent: no alert method was set up',
+}
+
+function alertOutcome(status: string): string {
+  return ALERT_OUTCOMES[status] ?? status
+}
+
 export default function WatchesPage() {
   const [watches, setWatches] = useState<Watch[] | null>(null)
   const [alerts, setAlerts] = useState<Alert[]>([])
@@ -202,7 +215,7 @@ export default function WatchesPage() {
                     Site {a.siteName ?? a.siteId} · {a.date}
                   </div>
                   <div className="text-xs text-gray-400">
-                    {new Date(a.sentAt).toLocaleString()} · {a.channel} · {a.deliveryStatus}
+                    {new Date(a.sentAt).toLocaleString()} · {a.channel} · {alertOutcome(a.deliveryStatus)}
                   </div>
                 </div>
                 {a.deepLink && (
