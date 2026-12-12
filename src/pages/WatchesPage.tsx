@@ -53,7 +53,9 @@ function StatusBadge({ status }: { status: Watch['status'] }) {
 const ALERT_OUTCOMES: Record<string, string> = {
   sent: 'sent',
   failed: 'could not be sent',
-  unconfirmed: 'sent, delivery not confirmed',
+  // Covers a timeout, a dropped connection and a gateway error: it may never have gone out, and
+  // the watcher does not send it again.
+  unconfirmed: 'may not have arrived, check the booking site',
   skipped: 'not sent: no alert method was set up',
 }
 
