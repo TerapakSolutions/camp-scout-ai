@@ -2,11 +2,43 @@
  * Daily and hourly AI budget enforcement.
  */
 
-import { resolveAiBudgetLimits } from './aiConfig.js'
+import { resolveAiBudgetLimits, resolveMaxRequestCostThreshold } from './aiConfig.js'
 import { getBudgetUsage } from '../db/budgetRepository.js'
 
 /** @type {Set<string>} */
 const loggedBudgetExceededKeys = new Set()
+
+/**
+ * Paid requests that have passed the budget check and have not written their usage yet.
+ *
+ * Usage is written when an answer comes back. Without this count, requests that arrive together
+ * all see the same "under the limit" and all make a paid call. Each one counts as one request,
+ * and as the most one request may cost (AI_MAX_REQUEST_COST_USD; nothing if that is not set).
+ * Token limits are not held for: what a request will use is not known until it answers.
+ *
+ * In memory, per process: the app runs as one process.
+ */
+let inFlight = 0
+
+/**
+ * Count one paid request as in flight. Call it in the same turn as the budget check, with no
+ * `await` between them. Returns the function that gives the room back; calling it twice is safe.
+ * @returns {() => void}
+ */
+export function reserveAiRequest() {
+  inFlight += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    inFlight -= 1
+  }
+}
+
+/** Paid requests in flight now (for tests and the dashboard). */
+export function aiRequestsInFlight() {
+  return inFlight
+}
 
 /**
  * Checks whether any configured budget limit has been exceeded.
@@ -34,11 +66,13 @@ export function checkAiBudgetExceeded(now = new Date()) {
     }
   }
 
+  const heldCostUsd = inFlight * (resolveMaxRequestCostThreshold() ?? 0)
+
   const dailyChecks = [
-    { limit: limits.dailyRequestLimit, used: usage.daily.requests, label: 'daily request limit' },
+    { limit: limits.dailyRequestLimit, used: usage.daily.requests + inFlight, label: 'daily request limit' },
     { limit: limits.dailyInputTokenLimit, used: usage.daily.inputTokens, label: 'daily input token limit' },
     { limit: limits.dailyOutputTokenLimit, used: usage.daily.outputTokens, label: 'daily output token limit' },
-    { limit: limits.dailyDollarLimit, used: usage.daily.estimatedCostUsd, label: 'daily dollar limit' },
+    { limit: limits.dailyDollarLimit, used: usage.daily.estimatedCostUsd + heldCostUsd, label: 'daily dollar limit' },
   ]
 
   for (const check of dailyChecks) {
@@ -54,9 +88,9 @@ export function checkAiBudgetExceeded(now = new Date()) {
   const hourlyTokenTotal = usage.hourly.inputTokens + usage.hourly.outputTokens
 
   const hourlyChecks = [
-    { limit: limits.hourlyRequestLimit, used: usage.hourly.requests, label: 'hourly request limit' },
+    { limit: limits.hourlyRequestLimit, used: usage.hourly.requests + inFlight, label: 'hourly request limit' },
     { limit: limits.hourlyTokenLimit, used: hourlyTokenTotal, label: 'hourly token limit' },
-    { limit: limits.hourlyDollarLimit, used: usage.hourly.estimatedCostUsd, label: 'hourly dollar limit' },
+    { limit: limits.hourlyDollarLimit, used: usage.hourly.estimatedCostUsd + heldCostUsd, label: 'hourly dollar limit' },
   ]
 
   for (const check of hourlyChecks) {
@@ -92,6 +126,7 @@ export function logBudgetExceeded(reason, correlationId) {
  */
 export function resetBudgetLogState() {
   loggedBudgetExceededKeys.clear()
+  inFlight = 0
 }
 
 /**
