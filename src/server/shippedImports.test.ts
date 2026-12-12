@@ -2,14 +2,16 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
-// The production image copies only some folders of src for the server (see the Dockerfile).
+// The production image copies only some folders of the repo for the server (see the Dockerfile).
 // The server runs from source, so an import of a file outside them passes every local check and
 // then stops the server at start. A type-only import is safe: it is removed before the code runs.
-describe('what the server imports at run time', () => {
+describe('what the server loads at run time', () => {
   const root = resolve(__dirname, '..', '..')
   const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8')
-  /** Folders of src the runtime image has, read from the Dockerfile itself. */
-  const shipped = [...dockerfile.matchAll(/^COPY --from=build \/app\/(src\/[\w/-]+) /gm)].map((m) => m[1])
+  /** Folders the runtime image has, read from the Dockerfile itself. */
+  const shipped = [...dockerfile.matchAll(/^COPY --from=build \/app\/([\w/.-]+) /gm)].map((m) => m[1])
+  /** The file the image starts, read from the Dockerfile's CMD. */
+  const entry = /^CMD \[.*"([\w/.-]+\.m?js)"\]/m.exec(dockerfile)?.[1] ?? ''
 
   const sourceFiles = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {
@@ -18,32 +20,30 @@ describe('what the server imports at run time', () => {
       return /\.(ts|js|mjs)$/.test(name) && !/\.test\.[jt]sx?$/.test(name) ? [path] : []
     })
 
-  /** Relative imports that exist at run time: every `from '…'` whose statement is not type-only. */
-  const runtimeImports = (text: string): string[] =>
-    [...text.matchAll(/^(import|export)\b([^'"]*?)\bfrom\s+['"](\.[^'"]+)['"]/gm)]
+  /**
+   * Relative paths a file loads at run time: `import … from`, `export … from` (unless type-only),
+   * `import '…'`, and `require('…')` or `import('…')` of a written-out path.
+   */
+  const runtimeImports = (text: string): string[] => {
+    const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    const from = [...code.matchAll(/^(import|export)\b([^'"]*?)\bfrom\s+['"](\.[^'"]+)['"]/gm)]
       .filter((m) => !/^\s+type\b/.test(m[2]))
-      .map((m) => m[3])
+      .map((m) => ({ at: m.index, spec: m[3] }))
+    const bare = [...code.matchAll(/^import\s+['"](\.[^'"]+)['"]/gm)].map((m) => ({ at: m.index, spec: m[1] }))
+    const called = [...code.matchAll(/\b(?:require|import)\(\s*['"](\.[^'"]+)['"]\s*\)/g)].map((m) => ({
+      at: m.index,
+      spec: m[1],
+    }))
+    return [...from, ...bare, ...called].sort((a, b) => a.at - b.at).map((m) => m.spec)
+  }
 
-  it('reads the shipped folders from the Dockerfile', () => {
-    expect(shipped).toContain('src/server')
-    expect(shipped.length).toBeGreaterThan(1)
-  })
-
-  it('tells a type-only import from one that runs', () => {
-    const text = [
-      "import type { A } from '../../shared/a.js'",
-      "export type { B } from '../../shared/b.js'",
-      "import {\n  type C,\n  d,\n} from '../../shared/c.js'",
-      "import { e } from './e.js'",
-    ].join('\n')
-    expect(runtimeImports(text)).toEqual(['../../shared/c.js', './e.js'])
-  })
-
-  /** The source file an import names, or null if it is not a file in this repo. */
+  /** The file an import names, or null if no such file is in this repo. */
   const resolveImport = (from: string, spec: string): string | null => {
     const base = resolve(dirname(from), spec)
     const stem = base.replace(/\.(js|mjs)$/, '')
-    for (const candidate of [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.js`, `${stem}.mjs`, join(base, 'index.ts')]) {
+    const endings = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.json']
+    const candidates = [base, ...endings.map((e) => stem + e), ...endings.map((e) => join(base, `index${e}`))]
+    for (const candidate of candidates) {
       try {
         if (statSync(candidate).isFile()) return candidate
       } catch {
@@ -53,24 +53,68 @@ describe('what the server imports at run time', () => {
     return null
   }
 
-  it('stays inside the folders the image ships, following every file the server loads', () => {
+  /** Follow every run-time load from `starts`. Report what is not shipped and what is not found. */
+  const walk = (starts: string[]) => {
     const outside: string[] = []
+    const unresolved: string[] = []
     const seen = new Set<string>()
-    const queue = sourceFiles(join(root, 'src', 'server'))
+    const queue = [...starts]
+    const name = (file: string) => relative(root, file).split(sep).join('/')
     while (queue.length > 0) {
       const file = queue.pop() as string
       if (seen.has(file)) continue
       seen.add(file)
+      if (!/\.(ts|tsx|js|jsx|mjs)$/.test(file)) continue // data, such as JSON: nothing to follow
       for (const spec of runtimeImports(readFileSync(file, 'utf8'))) {
         const target = resolveImport(file, spec)
-        if (!target) continue
-        const path = relative(root, target).split(sep).join('/')
-        if (!path.startsWith('src/')) continue // server/ and package files are copied whole
-        if (shipped.some((s) => path.startsWith(`${s}/`))) queue.push(target)
-        else outside.push(`${relative(root, file)} -> ${path}`)
+        if (!target) unresolved.push(`${name(file)} -> ${spec}`)
+        else if (shipped.some((s) => name(target) === s || name(target).startsWith(`${s}/`))) queue.push(target)
+        else outside.push(`${name(file)} -> ${name(target)}`)
       }
     }
+    return { outside, unresolved, seen }
+  }
+
+  it('reads the shipped folders and the start file from the Dockerfile', () => {
+    expect(shipped).toEqual(expect.arrayContaining(['server', 'src/server']))
+    expect(entry).toBe('server/production.mjs')
+    expect(statSync(join(root, entry)).isFile()).toBe(true)
+  })
+
+  it('tells a type-only import from one that runs, and sees require() and import()', () => {
+    const text = [
+      "import type { A } from '../../shared/a.js'",
+      "export type { B } from '../../shared/b.js'",
+      "import {\n  type C,\n  d,\n} from '../../shared/c.js'",
+      "import { e } from './e.js'",
+      "import './f.js'",
+      "const g = require('../g.ts')",
+      "const h = await import('./h.js')",
+      "// const i = require('./commented.js')",
+      "/** @param {import('./jsdoc.js').T} x */",
+      "import fs from 'node:fs'",
+    ].join('\n')
+    expect(runtimeImports(text)).toEqual(['../../shared/c.js', './e.js', './f.js', '../g.ts', './h.js'])
+  })
+
+  it('finds .tsx and .jsx files written without an ending', () => {
+    const page = join(root, 'src', 'pages', 'WatchesPageNotChecked.test.jsx')
+    expect(resolveImport(page, '../components/WatchCampgroundPicker')).toMatch(/WatchCampgroundPicker\.tsx$/)
+    expect(resolveImport(page, '../components/AppShell')).toMatch(/AppShell\.jsx$/)
+    expect(resolveImport(page, './no-such-file')).toBeNull()
+  })
+
+  it('stays inside what the image ships, from the start file through every file it loads', () => {
+    const { outside, unresolved, seen } = walk([join(root, entry), ...sourceFiles(join(root, 'src', 'server'))])
     expect(seen.size).toBeGreaterThan(50)
+    expect(seen.has(join(root, 'src', 'server', 'availability', 'scheduler.ts'))).toBe(true)
+    expect(unresolved).toEqual([])
     expect(outside).toEqual([])
+  })
+
+  it('reaches the watcher from the start file alone', () => {
+    const { seen } = walk([join(root, entry)])
+    expect(seen.has(join(root, 'src', 'server', 'availability', 'scheduler.ts'))).toBe(true)
+    expect(seen.has(join(root, 'src', 'server', 'availability', 'watchStatusText.ts'))).toBe(true)
   })
 })
