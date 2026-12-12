@@ -162,8 +162,17 @@ const MAX_PENDING_WATCHES = 1_000
 const MAX_PENDING_MATCHES_PER_WATCH = 50
 const pendingAlerts = new Map<string, WatchMatch[]>()
 
+/**
+ * How many times one watch's alert is sent before giving up, when every channel fails. A send
+ * that fails is held and tried again on the next tick: the change that earned it is only ever
+ * found once. Bounded, so a number that can never be reached is not texted forever.
+ */
+export const MAX_ALERT_SEND_ATTEMPTS = 3
+const failedSendAttempts = new Map<string, number>()
+
 export function __resetPendingAlertsForTests(): void {
   pendingAlerts.clear()
+  failedSendAttempts.clear()
 }
 
 /** Watches with an alert waiting to be sent. */
@@ -241,6 +250,20 @@ export async function runOneTick(
     if (disp.failed > 0) {
       log('watch_alerts_failed', { watchId, failed: disp.failed, errors: disp.errors })
     }
+    // Reached nobody: hold it and try again on the next tick, a bounded number of times.
+    if (disp.sent === 0 && disp.failed > 0) {
+      const attempts = (failedSendAttempts.get(watchId) ?? 0) + 1
+      if (attempts >= MAX_ALERT_SEND_ATTEMPTS) {
+        failedSendAttempts.delete(watchId)
+        log('watch_alert_send_gave_up', { watchId, attempts })
+      } else {
+        failedSendAttempts.set(watchId, attempts)
+        const dropped = holdAlert(watchId, matches)
+        if (dropped > 0) log('watch_pending_alert_dropped', { watchId, dropped })
+      }
+    } else {
+      failedSendAttempts.delete(watchId)
+    }
   }
 
   /**
@@ -289,6 +312,8 @@ export async function runOneTick(
       if (stillOpen.length < held.length) {
         log('watch_held_alert_stale', { watchId, held: held.length, stale: held.length - stillOpen.length })
       }
+      // Nothing left to send: a count of failed attempts for it must not carry to a later alert.
+      if (stillOpen.length === 0) failedSendAttempts.delete(watchId)
       await sendOrHold(watchId, stillOpen)
     }
   }
