@@ -52,6 +52,24 @@ describe('creating a watch: small fixes', () => {
   }
   const saved = () => getDb().select().from(watches).all()
 
+  async function edit(id: string, patch: Record<string, unknown>) {
+    const req = Readable.from([Buffer.from(JSON.stringify(patch))]) as unknown as IncomingMessage
+    req.method = 'PATCH'
+    req.url = `/api/watches/${id}`
+    req.headers = { cookie: `${SESSION_COOKIE}=${signSession({ uid: USER, email: 'camper@example.com' })}` }
+    const state = { status: 0 }
+    const res = {
+      writeHead(status: number) {
+        state.status = status
+        return res
+      },
+      setHeader() {},
+      end() {},
+    } as unknown as ServerResponse
+    await handleWatchRoutes(req, res, { fetchImpl: upstream, now: () => NOW })
+    return state.status
+  }
+
   beforeEach(() => {
     upstreamStatus = 200
     alerts = []
@@ -112,6 +130,14 @@ describe('creating a watch: small fixes', () => {
       const r = await create({ minNights: value })
       expect(r.status).toBe(201)
       expect(r.json.watch.minNights).toBe(expected)
+    })
+
+    it('rejects a leading zero when a watch is edited too, and leaves the watch as it was', async () => {
+      const created = await create({ minNights: 2 })
+      expect(await edit(created.json.watch.id, { minNights: '007' })).toBe(400)
+      expect(saved()[0].minNights).toBe(2)
+      expect(await edit(created.json.watch.id, { minNights: '7' })).toBe(200)
+      expect(saved()[0].minNights).toBe(7)
     })
   })
 })

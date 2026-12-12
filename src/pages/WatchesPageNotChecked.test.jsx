@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 
 import WatchesPage from './WatchesPage'
 import * as watchClient from '../api/watchClient'
+import { PAUSED_POLL_STATUS } from '../server/availability/scheduler'
 
 jest.mock('../api/watchClient')
 jest.mock('../components/WatchCampgroundPicker', () => function MockPicker() {
@@ -38,12 +39,12 @@ describe('a watch that has not been checked yet', () => {
 
   it('shows why, when the watcher has left a reason', async () => {
     watchClient.listWatches.mockResolvedValue([
-      watch({ lastPollStatus: 'paused: the booking site refused us; retrying soon' }),
+      watch({ lastPollStatus: PAUSED_POLL_STATUS }),
     ])
     render(<MemoryRouter><WatchesPage /></MemoryRouter>)
     await waitFor(() => expect(screen.getByText('Upper Pines')).toBeInTheDocument())
     expect(
-      screen.getByText('Not checked yet · paused: the booking site refused us; retrying soon'),
+      screen.getByText(`Not checked yet · ${PAUSED_POLL_STATUS}`),
     ).toBeInTheDocument()
   })
 
