@@ -18,6 +18,7 @@ import { sendSms, twilioConfigured, type SendSmsDeps } from './twilioSmsSender.j
 import { emailConfigured, sendEmail, type SendEmailDeps } from './emailSender.js'
 import { pushoverConfigured, sendPushover, type SendPushoverDeps } from './pushoverSender.js'
 import { redactContactInfo } from './redactContact.js'
+import { worthRetryingStatus } from './sendTimeout.js'
 
 /** Global kill-switch: set WATCH_SMS_ENABLED=false to stop all SMS sends. */
 function smsSendingEnabled(): boolean {
@@ -34,6 +35,12 @@ export interface DispatchResult {
    * must not treat it as "reached nobody" and send it again.
    */
   unconfirmed: number
+  /**
+   * How many of the failed sends were refused in a way that sending again could change: the
+   * provider was down or busy, or the request never left. 0 with `failed > 0` and
+   * `unconfirmed === 0` means every channel refused the request itself, so a retry cannot help.
+   */
+  worthRetrying: number
   /**
    * One `channel: error` entry per failed send, so a caller can log WHY (e.g. a timeout). The
    * provider's HTTP status and error code are kept; phone numbers and emails are redacted.
@@ -110,6 +117,7 @@ function recordFailure(
   result.failed += 1
   const error = failure.error ?? 'unknown error'
   if (!failure.refused) result.unconfirmed += 1
+  else if (worthRetryingStatus(failure.status)) result.worthRetrying += 1
   const tags = [
     // A sender with no provider message already says `HTTP <status>`; don't repeat it.
     failure.status !== undefined && error !== `HTTP ${failure.status}` ? `HTTP ${failure.status}` : '',
@@ -125,7 +133,7 @@ export async function dispatchMatches(
   matches: WatchMatch[],
   deps: DispatchDeps = {},
 ): Promise<DispatchResult> {
-  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, unconfirmed: 0, errors: [] }
+  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, unconfirmed: 0, worthRetrying: 0, errors: [] }
   if (matches.length === 0) return result
 
   // Notify the watch's OWNER (per-user settings). Phase 2 will additionally gate
