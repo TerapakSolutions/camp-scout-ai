@@ -5,7 +5,7 @@
  * own account email with no domain setup (fine for personal use). Degrades
  * gracefully: no key -> inert.
  */
-import { notifyErrorMessage, notifySignal } from './sendTimeout.js'
+import { notifyErrorMessage, notifySignal, refusedByStatus, requestNeverLeft } from './sendTimeout.js'
 
 export interface SendEmailDeps {
   fetchImpl?: typeof fetch
@@ -20,6 +20,11 @@ export interface SendEmailResult {
   id?: string
   status?: number
   error?: string
+  /**
+   * On a failure: true when the provider certainly did not accept the message (it answered with
+   * an error status, or the request never left). Absent means it MAY have been delivered.
+   */
+  refused?: boolean
 }
 
 const DEFAULT_FROM = 'Camp Scout AI <onboarding@resend.dev>'
@@ -38,8 +43,8 @@ export async function sendEmail(
   const apiKey = deps.apiKey ?? process.env.RESEND_API_KEY
   const from = deps.from ?? process.env.EMAIL_FROM ?? DEFAULT_FROM
 
-  if (!apiKey) return { ok: false, error: 'Email not configured (missing RESEND_API_KEY)' }
-  if (!to) return { ok: false, error: 'missing recipient email' }
+  if (!apiKey) return { ok: false, refused: true, error: 'Email not configured (missing RESEND_API_KEY)' }
+  if (!to) return { ok: false, refused: true, error: 'missing recipient email' }
 
   try {
     const res = await fetchImpl('https://api.resend.com/emails', {
@@ -54,10 +59,15 @@ export async function sendEmail(
     })
     const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string }
     if (!res.ok) {
-      return { ok: false, status: res.status, error: data.message || `HTTP ${res.status}` }
+      return {
+        ok: false,
+        status: res.status,
+        refused: refusedByStatus(res.status),
+        error: data.message || `HTTP ${res.status}`,
+      }
     }
     return { ok: true, status: res.status, id: data.id }
   } catch (err) {
-    return { ok: false, error: notifyErrorMessage(err, 'Email', deps.timeoutMs) }
+    return { ok: false, refused: requestNeverLeft(err), error: notifyErrorMessage(err, 'Email', deps.timeoutMs) }
   }
 }

@@ -29,6 +29,12 @@ export interface DispatchResult {
   skipped: number
   failed: number
   /**
+   * How many of the failed sends the provider did NOT clearly refuse: a timeout, a dropped
+   * connection, a reply that never arrived. Such a send may have been delivered, so a caller
+   * must not treat it as "reached nobody" and send it again.
+   */
+  unconfirmed: number
+  /**
    * One `channel: error` entry per failed send, so a caller can log WHY (e.g. a timeout). The
    * provider's HTTP status and error code are kept; phone numbers and emails are redacted.
    */
@@ -99,10 +105,11 @@ export function formatBatchMessage(
 function recordFailure(
   result: DispatchResult,
   channel: string,
-  failure: { error?: string; status?: number; errorCode?: number | null },
+  failure: { error?: string; status?: number; errorCode?: number | null; refused?: boolean },
 ): void {
   result.failed += 1
   const error = failure.error ?? 'unknown error'
+  if (!failure.refused) result.unconfirmed += 1
   const tags = [
     // A sender with no provider message already says `HTTP <status>`; don't repeat it.
     failure.status !== undefined && error !== `HTTP ${failure.status}` ? `HTTP ${failure.status}` : '',
@@ -118,7 +125,7 @@ export async function dispatchMatches(
   matches: WatchMatch[],
   deps: DispatchDeps = {},
 ): Promise<DispatchResult> {
-  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, errors: [] }
+  const result: DispatchResult = { sent: 0, skipped: 0, failed: 0, unconfirmed: 0, errors: [] }
   if (matches.length === 0) return result
 
   // Notify the watch's OWNER (per-user settings). Phase 2 will additionally gate
@@ -126,17 +133,20 @@ export async function dispatchMatches(
   const owner = db.select().from(userSettings).where(eq(userSettings.userId, watch.userId)).get()
   if (!owner) return result // this user hasn't set up notifications yet
 
-  // Drop slots we've already alerted on (idempotency across polls).
-  const fresh: Array<{ match: WatchMatch; dedupKey: string }> = []
+  // Drop slots we've already alerted on (idempotency across polls). A slot whose only record is
+  // `failed` (every channel REFUSED the send) reached nobody, so it is not "already alerted": it
+  // may be sent again, and its record is then updated in place (dedupKey is unique). A record of
+  // `unconfirmed` (the send may have been delivered) blocks like `sent`.
+  const fresh: Array<{ match: WatchMatch; dedupKey: string; failedRowId?: string }> = []
   for (const match of matches) {
     const dedupKey = `${watch.id}|${match.siteId}|${match.date}`
     const existing = db
-      .select({ id: alertsSent.id })
+      .select({ id: alertsSent.id, deliveryStatus: alertsSent.deliveryStatus })
       .from(alertsSent)
       .where(eq(alertsSent.dedupKey, dedupKey))
       .get()
-    if (existing) result.skipped += 1
-    else fresh.push({ match, dedupKey })
+    if (existing && existing.deliveryStatus !== 'failed') result.skipped += 1
+    else fresh.push({ match, dedupKey, failedRowId: existing?.id })
   }
   if (fresh.length === 0) return result
 
@@ -181,8 +191,21 @@ export async function dispatchMatches(
 
   // Record every fresh slot for dedup + history; the message(s) covered them all.
   const channelLabel = firedChannels.length ? firedChannels.join('+') : 'none'
-  const deliveryStatus = firedChannels.length ? (result.sent > 0 ? 'sent' : 'failed') : 'skipped'
-  for (const { match, dedupKey } of fresh) {
+  const deliveryStatus = !firedChannels.length
+    ? 'skipped'
+    : result.sent > 0
+      ? 'sent'
+      : result.unconfirmed > 0
+        ? 'unconfirmed'
+        : 'failed'
+  for (const { match, dedupKey, failedRowId } of fresh) {
+    if (failedRowId) {
+      db.update(alertsSent)
+        .set({ channel: channelLabel, messageBody: body, deliveryStatus, sentAt: new Date().toISOString() })
+        .where(eq(alertsSent.id, failedRowId))
+        .run()
+      continue
+    }
     db.insert(alertsSent)
       .values({
         id: randomUUID(),

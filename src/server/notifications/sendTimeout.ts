@@ -7,8 +7,9 @@ export const DEFAULT_NOTIFY_TIMEOUT_MS = 10_000
 
 /**
  * Signal for one provider request. It bounds the request; a body read that times out after a 2xx
- * is swallowed by each sender's `res.json().catch(...)` and still returns ok (the provider accepted
- * the send), so don't count on it to fail a slow body.
+ * is swallowed by each sender's `res.json().catch(...)`. The SMS and email senders then return ok
+ * (the provider accepted the send). Pushover needs `status: 1` from the body, so it returns a
+ * failure there, one that is NOT marked `refused`: the push may have been delivered.
  */
 export function notifySignal(timeoutMs: number | undefined): AbortSignal {
   return AbortSignal.timeout(timeoutMs ?? DEFAULT_NOTIFY_TIMEOUT_MS)
@@ -24,4 +25,26 @@ export function notifyErrorMessage(err: unknown, provider: string, timeoutMs: nu
     return `${provider} request timed out after ${timeoutMs ?? DEFAULT_NOTIFY_TIMEOUT_MS}ms`
   }
   return err instanceof Error ? err.message : String(err)
+}
+
+/** Socket errors that mean no connection was made, so the provider never saw the request. */
+const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'])
+
+/**
+ * True when a thrown request error means the request never reached the provider (nothing
+ * listening, or the name did not resolve). Anything else, a timeout or a connection that dropped
+ * part-way, may have happened AFTER the provider accepted the message.
+ */
+export function requestNeverLeft(err: unknown): boolean {
+  const code = (e: unknown) => (e as { code?: unknown } | null)?.code
+  const cause = (err as { cause?: unknown } | null)?.cause
+  return [code(err), code(cause)].some((c) => typeof c === 'string' && NEVER_CONNECTED.has(c))
+}
+
+/**
+ * On a failed send: true when the provider certainly did not accept the message, because it
+ * answered with an error status or the request never left. Only such a send is safe to repeat.
+ */
+export function refusedByStatus(status: number): boolean {
+  return status >= 400
 }

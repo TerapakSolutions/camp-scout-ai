@@ -110,7 +110,11 @@ export const alertsSent = sqliteTable('alerts_sent', {
   channel: text('channel').notNull(), // 'sms' | 'email'
   deepLink: text('deep_link'),
   messageBody: text('message_body'),
-  deliveryStatus: text('delivery_status').notNull().default('sent'), // sent | failed
+  // sent | failed | unconfirmed | skipped. `failed` = every channel refused the send, so nobody
+  // was reached and the alert may be sent again (the row is then updated in place). `unconfirmed`
+  // = a send may have been delivered (timeout, dropped connection); it blocks like `sent`.
+  // `skipped` = no channel was set up.
+  deliveryStatus: text('delivery_status').notNull().default('sent'),
   sentAt: text('sent_at').notNull().default(nowDefault),
 })
 
