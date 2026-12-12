@@ -75,3 +75,17 @@ const GATEWAY_ERRORS = new Set([502, 504])
 export function refusedByStatus(status: number): boolean {
   return status >= 400 && !GATEWAY_ERRORS.has(status)
 }
+
+/** Client-error statuses that describe a passing condition, not a wrong request. */
+const PASSING_CLIENT_ERRORS = new Set([408, 425, 429])
+
+/**
+ * For a send the provider REFUSED: could sending the same request again get a different answer?
+ * Yes when no request was made (no status), when the provider failed (5xx), or when it asked the
+ * caller to wait (408, 425, 429). No for any other 4xx: the request itself is wrong (a number
+ * that is not a phone number, a key that is not valid), so each retry is a wasted provider call.
+ */
+export function worthRetryingStatus(status: number | undefined): boolean {
+  if (status === undefined) return true
+  return status >= 500 || PASSING_CLIENT_ERRORS.has(status)
+}

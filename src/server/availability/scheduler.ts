@@ -294,8 +294,15 @@ export async function runOneTick(
       dropHeld(attempted)
       return
     }
-    // Every channel refused it: hold it and try again on the next tick, a bounded number of
-    // times per alert.
+    // Every channel refused the request itself (a bad number, a bad key). The same request gets
+    // the same answer, so a retry would only spend provider calls.
+    if (disp.worthRetrying === 0) {
+      log('watch_alert_send_not_retried', { watchId, reason: 'refused for good', alerts: matches.length })
+      dropHeld(attempted)
+      return
+    }
+    // Refused, and at least one channel might answer differently next time: hold it and try
+    // again on the next tick, a bounded number of times per alert.
     const retry = attempted.filter((a) => a.attempts < MAX_ALERT_SEND_ATTEMPTS)
     const spent = attempted.filter((a) => a.attempts >= MAX_ALERT_SEND_ATTEMPTS)
     if (spent.length > 0) {
