@@ -12,9 +12,10 @@ import { dispatchMatches } from './notifyDispatcher.js'
 import type { WatchMatch } from '../availability/diffEngine.js'
 
 // The real senders report failure in their result and do not throw. This replaces one with a
-// sender that does. A send that threw may still have reached the provider, so it is counted as
-// "may have been delivered", and the record is still written. Failing the whole dispatch instead
-// wrote no record, so the next tick sent every channel again.
+// sender that does. Before, the throw left the dispatch, and the watcher's whole tick failed: every
+// watch after this one in that tick lost its alerts. A send that threw may still have reached the
+// provider, so it is now counted as "may have been delivered", the other channels' results are
+// kept, and the record is written. It is marked as thrown so it does not pass for a provider error.
 jest.mock('./pushoverSender.js', () => ({
   pushoverConfigured: () => true,
   sendPushover: async () => {
@@ -32,6 +33,7 @@ describe('dispatchMatches when a sender throws', () => {
     prevPath = process.env.DATABASE_PATH
     process.env.DATABASE_PATH = join(dir, 'd.sqlite')
     __resetDbForTests(null)
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
     const db = getDb()
     db.insert(users).values({ id: userId, googleSub: 's', email: 'a@b.com' }).run()
     db.insert(userSettings)
@@ -40,6 +42,7 @@ describe('dispatchMatches when a sender throws', () => {
   })
 
   afterEach(() => {
+    jest.restoreAllMocks()
     __resetDbForTests(null)
     if (prevPath === undefined) delete process.env.DATABASE_PATH
     else process.env.DATABASE_PATH = prevPath
@@ -96,11 +99,11 @@ describe('dispatchMatches when a sender throws', () => {
       failed: 1,
       unconfirmed: 1,
       worthRetrying: 0,
-      errors: ['push: push sender blew up'],
+      errors: ['push: threw: push sender blew up'],
     })
   })
 
-  it('writes the record, so the next tick does not send again', async () => {
+  it('writes the record, and a second dispatch of the same slot sends nothing', async () => {
     const db = getDb()
     await dispatchMatches(db, watch(), match, otherChannels().deps)
 
@@ -115,6 +118,21 @@ describe('dispatchMatches when a sender throws', () => {
     expect(again.finished).toEqual([])
     expect(second.sent).toBe(0)
     expect(second.skipped).toBe(1)
+  })
+
+  it('logs the thrown send as its own event, with the stack', async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      await dispatchMatches(getDb(), watch(), match, otherChannels().deps)
+
+      const events = logged.mock.calls.map(([line]) => JSON.parse(String(line)))
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({ scope: 'notify', msg: 'notify_sender_threw', channel: 'push', error: 'push sender blew up' })
+      expect(events[0].stack).toContain('Error: push sender blew up')
+      expect(events[0].stack).toContain('notifyDispatcherSenderThrows.test')
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   it('records "may have been delivered" when the thrown send was the only channel', async () => {

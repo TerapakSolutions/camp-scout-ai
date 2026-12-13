@@ -192,22 +192,35 @@ export async function dispatchMatches(
         )
       : null,
   ])
-  // The senders report failure in their result and do not throw. If one ever does, its request may
-  // still have reached the provider, so it is counted as a failure that may have been delivered
-  // (`refused: false`). The record is then written like any other outcome. Failing the dispatch
-  // instead wrote no record, and the next tick sent every channel again.
+  // The senders report failure in their result and do not throw. If one ever does, the throw must
+  // not leave this function: the watcher's whole tick would fail, and every watch after this one
+  // in that tick would lose its alert (what was read is stored before anything is sent, so a
+  // change is found only once).
+  //
+  // A send that threw may still have reached the provider, so it is counted as a failure that
+  // may have been delivered (`refused: false`): it is recorded like any other outcome and is not
+  // sent again. A throw is a bug in a sender, not a provider answer, so it is marked `threw:` in
+  // the result and logged as its own event with the stack.
   type Thrown = { ok: false; error: string; refused: false; status?: undefined; errorCode?: undefined; errorName?: undefined }
-  const settled = <T>(outcome: PromiseSettledResult<T>): T | Thrown =>
-    outcome.status === 'fulfilled'
-      ? outcome.value
-      : {
-          ok: false,
-          error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
-          refused: false,
-        }
+  const settled = <T>(channel: string, outcome: PromiseSettledResult<T>): T | Thrown => {
+    if (outcome.status === 'fulfilled') return outcome.value
+    const reason: unknown = outcome.reason
+    const message = reason instanceof Error ? reason.message : String(reason)
+    const stack = reason instanceof Error && reason.stack ? redactContactInfo(reason.stack).slice(0, 2000) : undefined
+    console.error(
+      JSON.stringify({
+        scope: 'notify',
+        msg: 'notify_sender_threw',
+        channel,
+        error: redactContactInfo(message),
+        ...(stack ? { stack } : {}),
+      }),
+    )
+    return { ok: false, error: `threw: ${message}`, refused: false }
+  }
 
   // Counted in a fixed order (SMS, email, push), whatever order the providers answered in.
-  const sms = settled(smsOutcome)
+  const sms = settled('sms', smsOutcome)
   if (sms) {
     firedChannels.push('sms')
     if (sms.ok) result.sent += 1
@@ -216,7 +229,7 @@ export async function dispatchMatches(
       noteSendFailure('sms', sms.status, now(), sms.errorCode)
     }
   }
-  const email = settled(emailOutcome)
+  const email = settled('email', emailOutcome)
   if (email) {
     firedChannels.push('email')
     if (email.ok) result.sent += 1
@@ -225,7 +238,7 @@ export async function dispatchMatches(
       noteSendFailure('email', email.status, now(), email.errorName)
     }
   }
-  const push = settled(pushOutcome)
+  const push = settled('push', pushOutcome)
   if (push) {
     firedChannels.push('push')
     if (push.ok) result.sent += 1
