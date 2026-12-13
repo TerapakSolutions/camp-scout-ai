@@ -23,6 +23,7 @@ import {
   resolveEffectiveProvider,
   setCorrelationIdHeader,
 } from '../ai/aiOperations.js'
+import { reserveAiRequest } from '../ai/aiBudget.js'
 import type { AnswerProvider } from '../openai/answerProvider.js'
 import type { AnswerProviderName } from '../openai/createAnswerProvider.js'
 import {
@@ -500,6 +501,11 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
       return
     }
 
+    // Hold room in the budget for this request until its usage is written. This runs in the same
+    // turn as the check above, so requests that arrive together cannot all pass it.
+    const releaseBudget =
+      effectiveProvider === 'openai' && options.skipApiProtection !== true ? reserveAiRequest() : () => {}
+
     try {
       options.reloadOpenAiEnv?.()
       const body = await readJsonRequestBody(req)
@@ -575,6 +581,8 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
         authenticatedUser: resolveAuthenticatedUser(req),
         responseStatus: 500,
       })
+    } finally {
+      releaseBudget()
     }
   }
 }
