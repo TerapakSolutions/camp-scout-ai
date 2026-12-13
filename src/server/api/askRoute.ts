@@ -539,6 +539,8 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
         responseStatus: response.statusCode,
         cacheHit: tokenMetrics.cacheHit,
         persistAudit: options.persistAudit !== false,
+        // An invalid request never reached the provider: it is logged and audited, not budgeted.
+        countsTowardBudget: response.rejectedBeforeProvider !== true,
       })
     } catch (error) {
       if (error instanceof JsonBodyTooLargeError) {

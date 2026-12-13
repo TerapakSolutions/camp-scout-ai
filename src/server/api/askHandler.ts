@@ -40,6 +40,8 @@ export interface AskHttpResponse {
   body: AskResponse | ApiErrorResponse
   /** A failed call's billed tokens, for the usage record only (see mapOpenAiHttpError). */
   billedUsage?: BilledUsage
+  /** True when the request was turned away as invalid, before any provider call. It costs nothing, so it is not budget usage. */
+  rejectedBeforeProvider?: boolean
 }
 
 export function validateAskRequestBody(body: unknown): AskValidationResult {
@@ -92,6 +94,7 @@ export async function handleAskRequest(body: unknown, options: AskHandlerOptions
     return {
       statusCode: validation.statusCode,
       body: validation.body,
+      rejectedBeforeProvider: true,
     }
   }
 

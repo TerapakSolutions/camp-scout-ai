@@ -126,7 +126,7 @@ export function checkAiEndpointAccess(params) {
  *   responseStatus: number,
  *   cacheHit?: boolean,
  *   persistAudit?: boolean,
- *   countsTowardBudget?: boolean, // default true; pass false when the request was refused before a handler ran
+ *   countsTowardBudget?: boolean, // default true; pass false when the request was refused before any provider call
  *   audit?: boolean, // default true; pass false to keep the request out of the audit log (memory and file)
  * }} params
  */
