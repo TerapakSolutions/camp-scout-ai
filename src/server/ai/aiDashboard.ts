@@ -48,6 +48,7 @@ export function buildAiDashboard(now = new Date()) {
       limits: budget.limits,
       usage: budget.usage,
       exceeded: budget.exceeded,
+      inFlight: budget.inFlight,
     },
     cache: {
       hits: usage.cacheHits,

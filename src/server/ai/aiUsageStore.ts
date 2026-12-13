@@ -133,9 +133,10 @@ export function recordAiRequest(record) {
   // Durable budget accounting (best-effort — a DB hiccup must never break
   // request handling). The in-memory aggregates below power the dashboard;
   // the SQLite buckets survive restarts and drive the spend cap.
-  // A request refused before any handler ran (bad token, rate limit, ops
-  // refusal, maintenance, unreadable body) is not budget usage: counting it
-  // would let anyone, signed in or not, use up a request limit.
+  // A request refused before any provider call (bad token, rate limit, ops
+  // refusal, maintenance, unreadable body, or a body the handler rejects as
+  // invalid) is not budget usage: counting it would let anyone, signed in or
+  // not, use up a request limit.
   try {
     if (record.countsTowardBudget !== false) {
       recordBudgetUsage({
