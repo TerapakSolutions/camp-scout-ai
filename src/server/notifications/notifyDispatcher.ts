@@ -192,12 +192,19 @@ export async function dispatchMatches(
         )
       : null,
   ])
-  // The senders report failure in their result and do not throw. If one ever does, fail the
-  // dispatch as before, but only after the other sends have finished.
-  for (const outcome of [smsOutcome, emailOutcome, pushOutcome]) {
-    if (outcome.status === 'rejected') throw outcome.reason
-  }
-  const settled = <T>(outcome: PromiseSettledResult<T>): T => (outcome as PromiseFulfilledResult<T>).value
+  // The senders report failure in their result and do not throw. If one ever does, its request may
+  // still have reached the provider, so it is counted as a failure that may have been delivered
+  // (`refused: false`). The record is then written like any other outcome. Failing the dispatch
+  // instead wrote no record, and the next tick sent every channel again.
+  type Thrown = { ok: false; error: string; refused: false; status?: undefined; errorCode?: undefined; errorName?: undefined }
+  const settled = <T>(outcome: PromiseSettledResult<T>): T | Thrown =>
+    outcome.status === 'fulfilled'
+      ? outcome.value
+      : {
+          ok: false,
+          error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
+          refused: false,
+        }
 
   // Counted in a fixed order (SMS, email, push), whatever order the providers answered in.
   const sms = settled(smsOutcome)

@@ -4,13 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import { eq } from 'drizzle-orm'
+
 import { getDb, __resetDbForTests } from '../db/index.js'
 import { alertsSent, users, userSettings, type WatchRow } from '../db/schema.js'
 import { dispatchMatches } from './notifyDispatcher.js'
 import type { WatchMatch } from '../availability/diffEngine.js'
 
 // The real senders report failure in their result and do not throw. This replaces one with a
-// sender that does, to pin what the dispatcher does if that ever changes.
+// sender that does. A send that threw may still have reached the provider, so it is counted as
+// "may have been delivered", and the record is still written. Failing the whole dispatch instead
+// wrote no record, so the next tick sent every channel again.
 jest.mock('./pushoverSender.js', () => ({
   pushoverConfigured: () => true,
   sendPushover: async () => {
@@ -42,15 +46,8 @@ describe('dispatchMatches when a sender throws', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('fails the dispatch, but only after the other sends have finished', async () => {
-    const finished: string[] = []
-    const slow = (name: string, response: unknown) =>
-      (async () => {
-        await new Promise((r) => setTimeout(r, 40))
-        finished.push(name)
-        return response
-      }) as unknown as typeof fetch
-    const watch = {
+  const watch = () =>
+    ({
       id: 'w1',
       userId,
       platform: 'recgov',
@@ -61,12 +58,20 @@ describe('dispatchMatches when a sender throws', () => {
       minNights: 1,
       siteFilters: null,
       status: 'active',
-    } as unknown as WatchRow
-    const match: WatchMatch[] = [{ siteId: '100', siteName: 'Site 100', date: '2026-08-10', nights: 1 }]
-    const db = getDb()
+    }) as unknown as WatchRow
+  const match: WatchMatch[] = [{ siteId: '100', siteName: 'Site 100', date: '2026-08-10', nights: 1 }]
 
-    await expect(
-      dispatchMatches(db, watch, match, {
+  function otherChannels() {
+    const finished: string[] = []
+    const slow = (name: string, response: unknown) =>
+      (async () => {
+        await new Promise((r) => setTimeout(r, 40))
+        finished.push(name)
+        return response
+      }) as unknown as typeof fetch
+    return {
+      finished,
+      deps: {
         smsDeps: {
           fetchImpl: slow('sms', { ok: true, status: 201, json: async () => ({ sid: 'SM1', status: 'queued' }) }),
           accountSid: 'AC',
@@ -74,11 +79,54 @@ describe('dispatchMatches when a sender throws', () => {
           fromNumber: '+15550000000',
         },
         emailDeps: { apiKey: 're_x', fetchImpl: slow('email', { ok: true, status: 200, json: async () => ({ id: 'e' }) }) },
-      }),
-    ).rejects.toThrow('push sender blew up')
+      },
+    }
+  }
+
+  it('counts the thrown send as a failure that may have been delivered, and keeps the others', async () => {
+    const db = getDb()
+    const { finished, deps } = otherChannels()
+
+    const result = await dispatchMatches(db, watch(), match, deps)
 
     expect(finished.sort()).toEqual(['email', 'sms'])
-    // As before this change: a dispatch that throws writes no record.
-    expect(db.select().from(alertsSent).all()).toHaveLength(0)
+    expect(result).toEqual({
+      sent: 2,
+      skipped: 0,
+      failed: 1,
+      unconfirmed: 1,
+      worthRetrying: 0,
+      errors: ['push: push sender blew up'],
+    })
+  })
+
+  it('writes the record, so the next tick does not send again', async () => {
+    const db = getDb()
+    await dispatchMatches(db, watch(), match, otherChannels().deps)
+
+    const rows = db.select().from(alertsSent).all()
+    expect(rows).toHaveLength(1)
+    expect(rows[0].deliveryStatus).toBe('sent')
+    expect(rows[0].channel).toBe('sms+email+push')
+
+    const again = otherChannels()
+    const second = await dispatchMatches(db, watch(), match, again.deps)
+
+    expect(again.finished).toEqual([])
+    expect(second.sent).toBe(0)
+    expect(second.skipped).toBe(1)
+  })
+
+  it('records "may have been delivered" when the thrown send was the only channel', async () => {
+    const db = getDb()
+    db.update(userSettings).set({ smsEnabled: false, emailEnabled: false }).where(eq(userSettings.userId, userId)).run()
+
+    const result = await dispatchMatches(db, watch(), match, {})
+
+    expect(result).toMatchObject({ sent: 0, failed: 1, unconfirmed: 1, worthRetrying: 0 })
+    const rows = db.select().from(alertsSent).all()
+    expect(rows).toHaveLength(1)
+    expect(rows[0].deliveryStatus).toBe('unconfirmed')
+    expect(rows[0].channel).toBe('push')
   })
 })
