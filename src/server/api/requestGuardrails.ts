@@ -8,11 +8,14 @@ export const API_MAX_QUESTION_LENGTH_ENV = 'API_MAX_QUESTION_LENGTH'
 export const API_MAX_TOP_DOCUMENT_COUNT_ENV = 'API_MAX_TOP_DOCUMENT_COUNT'
 export const API_MAX_CAMPGROUND_ID_LENGTH_ENV = 'API_MAX_CAMPGROUND_ID_LENGTH'
 export const API_MAX_JSON_BODY_BYTES_ENV = 'API_MAX_JSON_BODY_BYTES'
+export const API_JSON_BODY_READ_TIMEOUT_MS_ENV = 'API_JSON_BODY_READ_TIMEOUT_MS'
 
 export const DEFAULT_MAX_QUESTION_LENGTH = 500
 export const DEFAULT_MAX_TOP_DOCUMENT_COUNT = 5
 export const DEFAULT_MAX_CAMPGROUND_ID_LENGTH = 100
 export const DEFAULT_MAX_JSON_BODY_BYTES = 16_384
+/** The whole body (at most 16 KB by default) must arrive within this long. */
+export const DEFAULT_JSON_BODY_READ_TIMEOUT_MS = 10_000
 
 export const QUESTION_TOO_LONG_ERROR = 'question exceeds the maximum allowed length.'
 export const TOP_DOCUMENT_COUNT_INVALID_ERROR =
@@ -21,6 +24,7 @@ export const PROBE_PATTERN_DETECTED_ERROR = 'Request rejected due to invalid inp
 export const CAMPGROUND_ID_TOO_LONG_ERROR = 'campgroundId exceeds the maximum allowed length.'
 export const CAMPGROUND_ID_INVALID_ERROR = 'campgroundId contains invalid characters.'
 export const JSON_BODY_TOO_LARGE_ERROR = 'Request body is too large.'
+export const JSON_BODY_READ_TIMEOUT_ERROR = 'Request body took too long to arrive.'
 
 const PROBE_PATTERNS = [
   /(.)\1{49,}/,
@@ -61,6 +65,10 @@ export function resolveMaxCampgroundIdLength(): number {
 
 export function resolveMaxJsonBodyBytes(): number {
   return resolvePositiveIntEnv(API_MAX_JSON_BODY_BYTES_ENV, DEFAULT_MAX_JSON_BODY_BYTES)
+}
+
+export function resolveJsonBodyReadTimeoutMs(): number {
+  return resolvePositiveIntEnv(API_JSON_BODY_READ_TIMEOUT_MS_ENV, DEFAULT_JSON_BODY_READ_TIMEOUT_MS)
 }
 
 export function looksLikeProbePattern(value: string): boolean {
@@ -170,5 +178,12 @@ export class JsonBodyTooLargeError extends Error {
   constructor(message = JSON_BODY_TOO_LARGE_ERROR) {
     super(message)
     this.name = 'JsonBodyTooLargeError'
+  }
+}
+
+export class JsonBodyReadTimeoutError extends Error {
+  constructor(message = JSON_BODY_READ_TIMEOUT_ERROR) {
+    super(message)
+    this.name = 'JsonBodyReadTimeoutError'
   }
 }
