@@ -16,6 +16,11 @@ export const DEFAULT_MAX_CAMPGROUND_ID_LENGTH = 100
 export const DEFAULT_MAX_JSON_BODY_BYTES = 16_384
 /** The whole body (at most 16 KB by default) must arrive within this long. */
 export const DEFAULT_JSON_BODY_READ_TIMEOUT_MS = 10_000
+/**
+ * The longest limit that is honored (Node's own request limit). It also keeps the value far below
+ * 2^31-1 ms, above which setTimeout fires after 1 ms.
+ */
+export const MAX_JSON_BODY_READ_TIMEOUT_MS = 300_000
 
 export const QUESTION_TOO_LONG_ERROR = 'question exceeds the maximum allowed length.'
 export const TOP_DOCUMENT_COUNT_INVALID_ERROR =
@@ -68,7 +73,13 @@ export function resolveMaxJsonBodyBytes(): number {
 }
 
 export function resolveJsonBodyReadTimeoutMs(): number {
-  return resolvePositiveIntEnv(API_JSON_BODY_READ_TIMEOUT_MS_ENV, DEFAULT_JSON_BODY_READ_TIMEOUT_MS)
+  return capJsonBodyReadTimeoutMs(
+    resolvePositiveIntEnv(API_JSON_BODY_READ_TIMEOUT_MS_ENV, DEFAULT_JSON_BODY_READ_TIMEOUT_MS),
+  )
+}
+
+export function capJsonBodyReadTimeoutMs(timeoutMs: number): number {
+  return Math.min(timeoutMs, MAX_JSON_BODY_READ_TIMEOUT_MS)
 }
 
 export function looksLikeProbePattern(value: string): boolean {

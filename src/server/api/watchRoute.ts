@@ -27,6 +27,8 @@ import { isProviderPaused, noteProviderResult } from '../availability/providerRe
 import { checkFacilityWatchable } from '../availability/reserveCaliforniaAdapter.js'
 import { checkFacilityWatchable as checkFlybookWatchable } from '../availability/flybookAdapter.js'
 import { requireUser } from '../auth/authRoutes.js'
+import { readJsonRequestBody } from './jsonBody.js'
+import { JsonBodyReadTimeoutError, JsonBodyTooLargeError } from './requestGuardrails.js'
 
 export interface WatchRouteDeps {
   /** Injectable fetch for the create-time availability probe (tests). */
@@ -123,16 +125,17 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
+/** The largest watch or settings body that is read. */
+const MAX_WATCH_BODY_BYTES = 100_000
+
+/** Reads a JSON object body, within the shared time limit. No body reads as an empty object. */
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length
-    if (size > 100_000) throw new Error('body too large')
-    chunks.push(chunk as Buffer)
-  }
-  if (chunks.length === 0) return {}
-  const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  const parsed = await readJsonRequestBody(req, {
+    maxBytes: MAX_WATCH_BODY_BYTES,
+    // No body is an empty object; a body of `null` is not, and is refused below.
+    whenEmpty: {},
+    destroyWhenTooLarge: false,
+  })
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new SyntaxError('body must be a JSON object')
   }
@@ -470,6 +473,12 @@ export async function handleWatchRoutes(
   } catch (err) {
     if (err instanceof SyntaxError) {
       sendJson(res, 400, { error: 'Invalid JSON body.' })
+      return true
+    }
+    if (err instanceof JsonBodyReadTimeoutError || err instanceof JsonBodyTooLargeError) {
+      // The rest of the body may still be on its way, so the connection is not reused.
+      res.setHeader('Connection', 'close')
+      sendJson(res, err instanceof JsonBodyTooLargeError ? 413 : 408, { error: err.message })
       return true
     }
     sendJson(res, 500, { error: 'Watch route error.' })

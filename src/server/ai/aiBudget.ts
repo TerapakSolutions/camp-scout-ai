@@ -132,6 +132,13 @@ export function resetBudgetLogState() {
 /**
  * `exceeded` counts requests in flight, so it can be true while `usage` is still under a limit.
  * `inFlight` is returned beside it so the ops page can show why.
+ * @param {Date} [now]
+ * @returns {{
+ *   limits: ReturnType<typeof resolveAiBudgetLimits>,
+ *   usage: ReturnType<typeof getBudgetUsage>,
+ *   exceeded: ReturnType<typeof checkAiBudgetExceeded>,
+ *   inFlight: number,
+ * }}
  */
 export function getBudgetStatus(now = new Date()) {
   return {
