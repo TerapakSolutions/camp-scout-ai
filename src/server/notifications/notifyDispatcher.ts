@@ -176,34 +176,53 @@ export async function dispatchMatches(
   const { body, deepLink } = formatBatchMessage(watch, fresh.map((f) => f.match), deps)
   const firedChannels: string[] = []
 
-  if (canSms) {
-    const res = await sendSms(owner.phone as string, body, deps.smsDeps)
+  // The sends do not depend on each other, so they all start now. One slow or dead provider no
+  // longer delays the others, and the whole dispatch takes as long as the slowest send, not the
+  // sum of them. Every send is awaited before anything is counted or recorded.
+  const [smsOutcome, emailOutcome, pushOutcome] = await Promise.allSettled([
+    canSms ? sendSms(owner.phone as string, body, deps.smsDeps) : null,
+    canEmail
+      ? sendEmail(owner.email as string, `🏕 Cancellation alert: ${watch.campgroundName}`, body, deps.emailDeps)
+      : null,
+    canPush
+      ? sendPushover(
+          body,
+          { title: `🏕 ${watch.campgroundName}`, url: deepLink, urlTitle: bookUrlTitle(watch.platform) },
+          deps.pushoverDeps,
+        )
+      : null,
+  ])
+  // The senders report failure in their result and do not throw. If one ever does, fail the
+  // dispatch as before, but only after the other sends have finished.
+  for (const outcome of [smsOutcome, emailOutcome, pushOutcome]) {
+    if (outcome.status === 'rejected') throw outcome.reason
+  }
+  const settled = <T>(outcome: PromiseSettledResult<T>): T => (outcome as PromiseFulfilledResult<T>).value
+
+  // Counted in a fixed order (SMS, email, push), whatever order the providers answered in.
+  const sms = settled(smsOutcome)
+  if (sms) {
     firedChannels.push('sms')
-    if (res.ok) result.sent += 1
+    if (sms.ok) result.sent += 1
     else {
-      recordFailure(result, 'sms', res)
-      noteSendFailure('sms', res.status, now(), res.errorCode)
+      recordFailure(result, 'sms', sms)
+      noteSendFailure('sms', sms.status, now(), sms.errorCode)
     }
   }
-  if (canEmail) {
-    const subject = `🏕 Cancellation alert: ${watch.campgroundName}`
-    const res = await sendEmail(owner.email as string, subject, body, deps.emailDeps)
+  const email = settled(emailOutcome)
+  if (email) {
     firedChannels.push('email')
-    if (res.ok) result.sent += 1
+    if (email.ok) result.sent += 1
     else {
-      recordFailure(result, 'email', res)
-      noteSendFailure('email', res.status, now(), res.errorName)
+      recordFailure(result, 'email', email)
+      noteSendFailure('email', email.status, now(), email.errorName)
     }
   }
-  if (canPush) {
-    const res = await sendPushover(
-      body,
-      { title: `🏕 ${watch.campgroundName}`, url: deepLink, urlTitle: bookUrlTitle(watch.platform) },
-      deps.pushoverDeps,
-    )
+  const push = settled(pushOutcome)
+  if (push) {
     firedChannels.push('push')
-    if (res.ok) result.sent += 1
-    else recordFailure(result, 'push', res)
+    if (push.ok) result.sent += 1
+    else recordFailure(result, 'push', push)
   }
   if (firedChannels.length === 0) result.skipped += fresh.length
 
