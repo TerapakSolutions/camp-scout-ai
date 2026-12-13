@@ -48,7 +48,9 @@ import { getDb } from '../db/index.js'
 import { getWatcherStatus } from '../availability/scheduler.js'
 import { evaluateReadiness, type ReadinessResult } from '../health/readiness.js'
 import {
+  JsonBodyReadTimeoutError,
   JsonBodyTooLargeError,
+  resolveJsonBodyReadTimeoutMs,
   resolveMaxJsonBodyBytes,
 } from './requestGuardrails.js'
 
@@ -99,19 +101,44 @@ interface SendJsonResponseOptions {
   correlationId?: string
 }
 
-export function readJsonRequestBody(req: IncomingMessage, options: { maxBytes?: number } = {}): Promise<unknown> {
+/**
+ * Reads and parses a JSON request body.
+ *
+ * The whole body must arrive within `timeoutMs` (counted from the call, not from the last piece),
+ * so a client cannot keep a request open by sending slowly. A paid AI request holds room in the
+ * budget while its body is read, which is why this is bounded.
+ */
+export function readJsonRequestBody(
+  req: IncomingMessage,
+  options: { maxBytes?: number, timeoutMs?: number } = {},
+): Promise<unknown> {
   const maxBytes = options.maxBytes ?? resolveMaxJsonBodyBytes()
+  const timeoutMs = options.timeoutMs ?? resolveJsonBodyReadTimeoutMs()
 
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let totalBytes = 0
+    let settled = false
+
+    const timer = setTimeout(() => {
+      finish(() => reject(new JsonBodyReadTimeoutError()))
+    }, timeoutMs)
+
+    /** Settle once, and never leave the timer running. */
+    function finish(settle: () => void): void {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      settle()
+    }
 
     req.on('data', (chunk: Buffer | string) => {
+      if (settled) return
       const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
       totalBytes += buffer.length
 
       if (totalBytes > maxBytes) {
-        reject(new JsonBodyTooLargeError())
+        finish(() => reject(new JsonBodyTooLargeError()))
         req.destroy()
         return
       }
@@ -120,21 +147,25 @@ export function readJsonRequestBody(req: IncomingMessage, options: { maxBytes?: 
     })
 
     req.on('end', () => {
-      const rawBody = Buffer.concat(chunks).toString('utf8').trim()
+      finish(() => {
+        const rawBody = Buffer.concat(chunks).toString('utf8').trim()
 
-      if (rawBody.length === 0) {
-        resolve(null)
-        return
-      }
+        if (rawBody.length === 0) {
+          resolve(null)
+          return
+        }
 
-      try {
-        resolve(JSON.parse(rawBody))
-      } catch (error) {
-        reject(error)
-      }
+        try {
+          resolve(JSON.parse(rawBody))
+        } catch (error) {
+          reject(error)
+        }
+      })
     })
 
-    req.on('error', reject)
+    req.on('error', (error) => finish(() => reject(error)))
+    // The client went away before the body ended. Without this the read waits for the time limit.
+    req.on('close', () => finish(() => reject(new Error('Request closed before the body ended.'))))
   })
 }
 
@@ -338,6 +369,15 @@ function handleOpsRoutes(req: IncomingMessage, res: ServerResponse, correlationI
   return false
 }
 
+/**
+ * Answers 408 for a body that took too long. The rest of the body may still be on its way, so the
+ * connection is closed after the answer instead of being reused.
+ */
+function sendBodyReadTimeout(res: ServerResponse, error: JsonBodyReadTimeoutError, correlationId: string): void {
+  res.setHeader('Connection', 'close')
+  sendJsonResponse(res, 408, { error: error.message }, { correlationId })
+}
+
 export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}) {
   return async function apiRouteMiddleware(req: IncomingMessage, res: ServerResponse, next: () => void): Promise<void> {
     const pathname = req.url?.split('?')[0] ?? ''
@@ -406,6 +446,11 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
       } catch (error) {
         if (error instanceof JsonBodyTooLargeError) {
           sendJsonResponse(res, 413, { error: error.message }, { correlationId })
+          return
+        }
+
+        if (error instanceof JsonBodyReadTimeoutError) {
+          sendBodyReadTimeout(res, error, correlationId)
           return
         }
 
@@ -506,9 +551,13 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
     const releaseBudget =
       effectiveProvider === 'openai' && options.skipApiProtection !== true ? reserveAiRequest() : () => {}
 
+    // False until the whole body has arrived. Before that no provider call can have been made.
+    let bodyRead = false
+
     try {
       options.reloadOpenAiEnv?.()
       const body = await readJsonRequestBody(req)
+      bodyRead = true
       const handlerOptions = {
         ...options,
         provider: effectiveProvider as AnswerProviderName,
@@ -558,6 +607,21 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
         return
       }
 
+      if (error instanceof JsonBodyReadTimeoutError) {
+        sendBodyReadTimeout(res, error, correlationId)
+        finalizeAiRequest({
+          endpoint: pathname,
+          correlationId,
+          provider: effectiveProvider,
+          latencyMs: Date.now() - startedAt,
+          clientIp,
+          authenticatedUser: resolveAuthenticatedUser(req),
+          responseStatus: 408,
+          countsTowardBudget: false,
+        })
+        return
+      }
+
       if (error instanceof SyntaxError) {
         sendJsonResponse(res, 400, { error: INVALID_JSON_ERROR }, { correlationId })
         finalizeAiRequest({
@@ -582,6 +646,9 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
         clientIp,
         authenticatedUser: resolveAuthenticatedUser(req),
         responseStatus: 500,
+        // A failure while the body was still arriving (the client hung up, for example) made no
+        // provider call. A failure after that may have, so it still counts.
+        countsTowardBudget: bodyRead,
       })
     } finally {
       releaseBudget()
