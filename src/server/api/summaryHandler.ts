@@ -39,6 +39,8 @@ export interface SummaryHttpResponse {
   body: SummaryResponse | ApiErrorResponse
   /** A failed call's billed tokens, for the usage record only (see mapOpenAiHttpError). */
   billedUsage?: BilledUsage
+  /** True when the request was turned away as invalid, before any provider call. It costs nothing, so it is not budget usage. */
+  rejectedBeforeProvider?: boolean
 }
 
 export function validateSummaryRequestBody(body: unknown): SummaryValidationResult {
@@ -84,6 +86,7 @@ export async function handleSummaryRequest(
     return {
       statusCode: validation.statusCode,
       body: validation.body,
+      rejectedBeforeProvider: true,
     }
   }
 
