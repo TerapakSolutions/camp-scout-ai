@@ -1,4 +1,4 @@
-import { redactContactInfo } from './redactContact.js'
+import { MAX_REDACTED_CHARS, REDACTION_CUT_MARK, redactContactInfo } from './redactContact.js'
 
 // A made-up SID, assembled here so secret scanning doesn't read it as a real one.
 const FAKE_ACCOUNT_SID = `AC${'1234567890abcdef'.repeat(2)}`
@@ -33,5 +33,102 @@ describe('redactContactInfo', () => {
     'user identifier is not a valid user, group, or subscribed user key',
   ])('keeps %j unchanged', (input) => {
     expect(redactContactInfo(input)).toBe(input)
+  })
+
+  // A thrown error or a provider error can quote the request it was sending. Twilio's request is a
+  // form body, so the number and any address in it are URL-encoded, and the plain patterns above
+  // read straight past them.
+  it.each([
+    ['To=%2B15551112222&From=%2B15559990000&Body=hi', 'To=[phone]&From=[phone]&Body=hi'],
+    ['to=%2b15551112222', 'to=[phone]'],
+    ['To=%28555%29+111-2222&Body=x', 'To=[phone]&Body=x'],
+    ['To=%28555%29%20111%2D2222', 'To=[phone]'],
+    ['to=555%2D111%2D2222 failed', 'to=[phone] failed'],
+    ['to me%40example.com failed', 'to [email] failed'],
+    ['to=first.last%2Btag%40mail.example.co.uk&x=1', 'to=[email]&x=1'],
+    ['reply_to=ME%40EXAMPLE.COM', 'reply_to=[email]'],
+  ])('redacts the URL-encoded %j', (input, expected) => {
+    expect(redactContactInfo(input)).toBe(expected)
+  })
+
+  // A number with no separator between it and the word before it.
+  it.each([
+    ['To15551112222', 'To[phone]'],
+    ['invalid To5551112222', 'invalid To[phone]'],
+    ['number_15551112222 rejected', 'number_[phone] rejected'],
+  ])('redacts a number glued to the word before it in %j', (input, expected) => {
+    expect(redactContactInfo(input)).toBe(expected)
+  })
+
+  it.each([
+    'GET https://api.twilio.com/2010-04-01/Accounts/x/Messages.json%3FPageSize%3D20',
+    'sent at 2026-12-13T21%3A45%3A58Z',
+    'Body=50%2Bopenings+at+Upper+Pines',
+    'code=%2B1',
+    // 7 real digits. The hex digits of each `%2D` are not part of the number.
+    'ref=%2B12%2D345%2D67',
+    'trace_12345678901234567890abc',
+    'at%40work',
+    `Account ${FAKE_ACCOUNT_SID} not found`,
+    'request id 01M9RGDX07ZB8FP47JYSTQ79X9-lax',
+    'sha256:5a82df60c862fd94ae8588db8faeed221e4d4cc88a799db82c1515e169b6f261',
+    'HTTP 400 code 21211 after 12000ms',
+  ])('still keeps %j unchanged', (input) => {
+    expect(redactContactInfo(input)).toBe(input)
+  })
+
+  it('leaves no digits of an encoded number behind', () => {
+    const out = redactContactInfo('To=%2B15551112222&To2=%28555%29+111-2222&e=me%40example.com')
+
+    expect(out).not.toMatch(/555/)
+    expect(out).not.toMatch(/example/)
+  })
+
+  // The patterns are slow on long hostile text, and this runs on the server's one thread.
+  describe('very long text', () => {
+    it('is cut before it is redacted, and says so', () => {
+      const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS + 500))
+
+      expect(out).toBe('x'.repeat(MAX_REDACTED_CHARS) + REDACTION_CUT_MARK)
+    })
+
+    it('leaves text at the limit alone', () => {
+      const text = 'y'.repeat(MAX_REDACTED_CHARS)
+
+      expect(redactContactInfo(text)).toBe(text)
+    })
+
+    it('returns nothing from past the cut, so a number there cannot leak', () => {
+      const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS) + ' To=%2B15551112222 me@example.com')
+
+      expect(out).not.toMatch(/555/)
+      expect(out).not.toMatch(/example/)
+    })
+
+    it.each([3, 6, 9, 12])('leaves no part of a number that the cut splits after %i characters', (kept) => {
+      const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - kept - 1) + ' +15551112222 and more text')
+
+      expect(out).not.toMatch(/\d/)
+      expect(out.endsWith(REDACTION_CUT_MARK)).toBe(true)
+    })
+
+    it('leaves no part of an encoded number that the cut splits', () => {
+      const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - 12) + ' To=%2B15551112222&Body=hi')
+
+      expect(out).not.toMatch(/\d/)
+    })
+
+    it.each([
+      ['encoded brackets', '%28555%29+'.repeat(16_000) + 'x'],
+      ['encoded plus signs', '%2B'.repeat(16_000) + '1'],
+      ['encoded at signs', 'a%40'.repeat(16_000)],
+      ['digits', '5'.repeat(160_000) + 'x'],
+    ])('answers quickly for 160 KB of %s', (_name, text) => {
+      const started = Date.now()
+      redactContactInfo(text)
+
+      // Without the cut the slowest of these took 11 s. With it, tens of milliseconds.
+      expect(Date.now() - started).toBeLessThan(2_000)
+    })
   })
 })
