@@ -42,6 +42,9 @@ describe('redactContactInfo', () => {
     ['To=%2B15551112222&From=%2B15559990000&Body=hi', 'To=[phone]&From=[phone]&Body=hi'],
     ['to=%2b15551112222', 'to=[phone]'],
     ['To=%28555%29+111-2222&Body=x', 'To=[phone]&Body=x'],
+    // A form body writes a space as `+`, with no `%` anywhere in the number.
+    ['To=1+555+123+4567', 'To=[phone]'],
+    ['To=555+123+4567&Body=hi', 'To=[phone]&Body=hi'],
     ['To=%28555%29%20111%2D2222', 'To=[phone]'],
     ['to=555%2D111%2D2222 failed', 'to=[phone] failed'],
     ['to me%40example.com failed', 'to [email] failed'],
@@ -64,6 +67,7 @@ describe('redactContactInfo', () => {
     'GET https://api.twilio.com/2010-04-01/Accounts/x/Messages.json%3FPageSize%3D20',
     'sent at 2026-12-13T21%3A45%3A58Z',
     'Body=50%2Bopenings+at+Upper+Pines',
+    'Body=3+sites+open+on+2026-08-10',
     'code=%2B1',
     // 7 real digits. The hex digits of each `%2D` are not part of the number.
     'ref=%2B12%2D345%2D67',
@@ -89,7 +93,7 @@ describe('redactContactInfo', () => {
     it('is cut before it is redacted, and says so', () => {
       const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS + 500))
 
-      expect(out).toBe('x'.repeat(MAX_REDACTED_CHARS) + REDACTION_CUT_MARK)
+      expect(out).toBe('x'.repeat(MAX_REDACTED_CHARS - 320) + REDACTION_CUT_MARK)
     })
 
     it('leaves text at the limit alone', () => {
@@ -110,6 +114,52 @@ describe('redactContactInfo', () => {
 
       expect(out).not.toMatch(/\d/)
       expect(out.endsWith(REDACTION_CUT_MARK)).toBe(true)
+    })
+
+    // Anything a rule matches only when it is complete must not be left half-cut. An address cut
+    // short of its `.tld` no longer matches the email rule.
+    it.each([
+      ['plain', 'jane.doe@example.com'],
+      ['encoded', 'jane.doe%40example.com'],
+    ])('leaves no part of a %s email address that the cut splits, wherever the cut lands', (_name, address) => {
+      for (let kept = 1; kept < address.length; kept += 1) {
+        const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - kept - 1) + ' ' + address + ' and more text')
+
+        expect(out).toBe('x'.repeat(MAX_REDACTED_CHARS - kept - 1) + REDACTION_CUT_MARK)
+      }
+    })
+
+    it('redacts an address that ends exactly at the cut', () => {
+      const address = 'jane.doe@example.com'
+      const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - address.length - 1) + ' ' + address + ' tail')
+
+      expect(out).not.toMatch(/jane|example/)
+    })
+
+    it('leaves no part of a spaced number that the cut splits', () => {
+      for (let kept = 1; kept < 14; kept += 1) {
+        const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - kept - 1) + ' (555) 111-2222 and more')
+
+        expect(out).not.toMatch(/\d/)
+      }
+    })
+
+    it('drops the word that the cut lands inside, and nothing before it', () => {
+      const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - 10) + ' send failed for the rest')
+
+      expect(out.endsWith('x send' + REDACTION_CUT_MARK)).toBe(true)
+    })
+
+    it('keeps the words before the cut whole', () => {
+      const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - 12) + ' send failed for the rest')
+
+      expect(out.endsWith(' send failed' + REDACTION_CUT_MARK)).toBe(true)
+    })
+
+    it('drops at most the last 320 characters of one very long unbroken token', () => {
+      const out = redactContactInfo('y'.repeat(MAX_REDACTED_CHARS + 100))
+
+      expect(out).toBe('y'.repeat(MAX_REDACTED_CHARS - 320) + REDACTION_CUT_MARK)
     })
 
     it('leaves no part of an encoded number that the cut splits', () => {

@@ -6,7 +6,7 @@
  */
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
 // A run of digits with phone separators, not glued to a word (so a Twilio SID or a hex id stays).
-const PHONE_CANDIDATE_RE = /(?<![\w+])\+?\(?\d[\d\s().-]*\d(?![\w])/g
+const PHONE_CANDIDATE_RE = /(?<![\w+])\+?\(?\d[\d\s().+-]*\d(?![\w])/g
 /** Fewest digits counted as a phone number (a US number without +1); codes like 21211 are 5. */
 const MIN_PHONE_DIGITS = 10
 
@@ -34,12 +34,28 @@ const digitCount = (text: string): number => text.replace(/\D/g, '').length
 export const MAX_REDACTED_CHARS = 4000
 export const REDACTION_CUT_MARK = ' …[cut]'
 
+/** The most that is dropped from the end of one unbroken token. An email address is at most 320. */
+const MAX_PARTIAL_TOKEN_CHARS = 320
+
+/**
+ * The first `MAX_REDACTED_CHARS` of `text`, without what the cut may have split. A rule matches
+ * an address or a number only when it is whole, so a half of one left at the end would be
+ * returned as it is.
+ *
+ * First the unfinished token at the end (an address, an encoded number, any word), unless the cut
+ * fell exactly between two tokens. Then the run of number characters before it, for a number
+ * written with spaces: "(555) 111-" before "2222".
+ */
+function cutForRedaction(text: string): string {
+  const head = text.slice(0, MAX_REDACTED_CHARS)
+  const midToken = /\S/.test(text.charAt(MAX_REDACTED_CHARS))
+  const whole = midToken ? head.replace(new RegExp(`\\S{0,${MAX_PARTIAL_TOKEN_CHARS}}$`), '') : head
+  return whole.replace(/[\d+().\s-]{1,40}$/, '')
+}
+
 export function redactContactInfo(text: string): string {
   // Cut BEFORE redacting, and never return any of the uncut tail.
-  // A number that the cut lands inside would be left too short to match, so the run of number
-  // characters at the cut is dropped with the tail.
-  const head =
-    text.length > MAX_REDACTED_CHARS ? text.slice(0, MAX_REDACTED_CHARS).replace(/[\dA-Fa-f%+().\s-]{1,40}$/, '') : text
+  const head = text.length > MAX_REDACTED_CHARS ? cutForRedaction(text) : text
   const mark = text.length > MAX_REDACTED_CHARS ? REDACTION_CUT_MARK : ''
   return (
     head
