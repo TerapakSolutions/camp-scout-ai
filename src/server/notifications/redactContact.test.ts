@@ -54,6 +54,42 @@ describe('redactContactInfo', () => {
     expect(redactContactInfo(input)).toBe(expected)
   })
 
+  // A provider that quotes a message body quotes prose, where the number follows a space. In a
+  // form body that space is `%20` or `+`, so the character before the number is a digit or a `+`.
+  it.each([
+    ['Body=Call%20me%20at%20555%20111%202222', 'Body=Call%20me%20at%20[phone]'],
+    ['Body=Call%20me%20at%20%2B1%20555%20111%202222', 'Body=Call%20me%20at%20[phone]'],
+    ['Body=call%20%28555%29%20111%2D2222%20now', 'Body=call%20[phone]%20now'],
+    ['Body=call%2015551112222', 'Body=call%20[phone]'],
+    ['Body=text+me+at+555-111-2222', 'Body=text+me+at+[phone]'],
+    ['Body=text+me+at+555+111+2222+today', 'Body=text+me+at+[phone]+today'],
+    ['Body=text+me+at+%2B15551112222', 'Body=text+me+at+[phone]'],
+    ['Body=text+me+at+555%2D111%2D2222', 'Body=text+me+at+[phone]'],
+    ['reach a+15551112222 now', 'reach a+[phone] now'],
+  ])('redacts a number that follows an encoded space in %j', (input, expected) => {
+    expect(redactContactInfo(input)).toBe(expected)
+  })
+
+  it.each([
+    'Body=Site%20100%20on%202026-08-10',
+    'Body=3+sites+open+on+2026-08-10+at+Upper+Pines',
+    'Body=Loop%20A%2C%20site%2012%2C%202%20nights',
+    'Body=code%2021211%20after%2012000ms',
+    'see%20https%3A%2F%2Fwww.recreation.gov%2Fcamping%2Fcampsites%2F10067346',
+  ])('keeps the encoded prose %j unchanged', (input) => {
+    expect(redactContactInfo(input)).toBe(input)
+  })
+
+  // The words before an encoded address are not part of it.
+  it.each([
+    ['Reply%20to%20alice%40example.com', 'Reply%20to%20[email]'],
+    ['Reply%20to%20alice%2Btag%40example.com%20today', 'Reply%20to%20[email]%20today'],
+    ['to=a%40b.co&cc=jane.doe%40example.com', 'to=[email]&cc=[email]'],
+    ['From%3Aalice%40example.com', 'From%3A[email]'],
+  ])('keeps the words around an encoded address in %j', (input, expected) => {
+    expect(redactContactInfo(input)).toBe(expected)
+  })
+
   // A number with no separator between it and the word before it.
   it.each([
     ['To15551112222', 'To[phone]'],
@@ -166,6 +202,19 @@ describe('redactContactInfo', () => {
       const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - 12) + ' To=%2B15551112222&Body=hi')
 
       expect(out).not.toMatch(/\d/)
+    })
+
+    it.each([
+      ['escapes with no at sign', '%2Ba'.repeat(1000)],
+      ['escapes then an at sign with no domain', '%2Ba'.repeat(990) + '%40'],
+      ['encoded spaces and digits', '%201'.repeat(1000)],
+      ['plus signs and digits', '+1'.repeat(2000)],
+    ])('answers quickly for a full 4000 characters of %s', (_name, text) => {
+      expect(text.length).toBeLessThanOrEqual(MAX_REDACTED_CHARS)
+      const started = Date.now()
+      redactContactInfo(text)
+
+      expect(Date.now() - started).toBeLessThan(1_000)
     })
 
     it.each([

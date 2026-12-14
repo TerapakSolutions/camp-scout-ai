@@ -6,23 +6,32 @@
  */
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
 // A run of digits with phone separators, not glued to a word (so a Twilio SID or a hex id stays).
-const PHONE_CANDIDATE_RE = /(?<![\w+])\+?\(?\d[\d\s().+-]*\d(?![\w])/g
+// It may follow a `+`, which is a space in a form body ("at+555-111-2222"). It may not start
+// right after a `%`: those two digits belong to an escape such as `%20`, not to a number.
+const PHONE_CANDIDATE_RE = /(?<![\w%])\+?\(?\d[\d\s().+-]*\d(?![\w])/g
 /** Fewest digits counted as a phone number (a US number without +1); codes like 21211 are 5. */
 const MIN_PHONE_DIGITS = 10
 
 // The same things as they appear inside a URL-encoded form body (Twilio's request is one), where
 // `+` is `%2B`, `@` is `%40`, and a space is `+` or `%20`.
-const ENCODED_EMAIL_RE = /[A-Za-z0-9._%+-]+%40[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+// The name before `%40` may hold escapes (`%2B` is the `+` of a tag), but not an encoded space,
+// line break, `:`, `=`, `&`, `,`, `<` or another `@`: the words before the address are not part of it.
+// It does not start inside an escape, so the `20` of `%20` is not taken as its first characters.
+const ENCODED_EMAIL_RE =
+  /(?<!%[0-9A-Fa-f]?)(?:[A-Za-z0-9._+-]|%(?!20|0A|0D|3A|3D|26|2C|3C|40)[0-9A-Fa-f]{2})+%40[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gi
 /** An encoded `+`, bracket, space, hyphen or dot between digits. */
 const ENCODED_SEPARATOR = '%2B|%28|%29|%20|%2D|%2E'
 const ENCODED_PHONE_CANDIDATE_RE = new RegExp(
-  `(?<![\\w+%])(?:${ENCODED_SEPARATOR}|[+(])*\\d(?:${ENCODED_SEPARATOR}|[\\d\\s().+-])*\\d(?![\\w])`,
+  // It starts right after a whole encoded separator ("at%20555..."), or anywhere that is not
+  // inside a word or an escape.
+  `(?:(?<=${ENCODED_SEPARATOR})|(?<![\\w%]))(?:${ENCODED_SEPARATOR}|[+(])*\\d(?:${ENCODED_SEPARATOR}|[\\d\\s().+-])*\\d(?![\\w])`,
   'gi',
 )
 const ENCODED_SEPARATOR_RE = new RegExp(ENCODED_SEPARATOR, 'gi')
 // A number glued to whatever is before it ("To15551112222"), which the plain rule skips. Only a
 // run that ends the token, so the digits inside an account id or a hash stay.
-const GLUED_PHONE_RE = /\d{10,15}(?![\w])/g
+// It does not start inside an escape either ("call%2015551112222").
+const GLUED_PHONE_RE = /(?<!%[0-9A-Fa-f]?)\d{10,15}(?![\w])/g
 
 const digitCount = (text: string): number => text.replace(/\D/g, '').length
 
