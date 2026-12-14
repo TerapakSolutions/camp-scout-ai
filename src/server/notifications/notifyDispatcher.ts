@@ -130,6 +130,31 @@ function recordFailure(
   result.errors.push(`${label}: ${redactContactInfo(error)}`)
 }
 
+const UNSHOWABLE_THROWN = '(a thrown value that cannot be shown)'
+
+/**
+ * The message and stack of a thrown value, as text. Anything can be thrown, and reading it can
+ * throw again: an object with no prototype has no `toString`, and `message` or `stack` can be a
+ * getter that throws or a value that is not text. This never throws, because a throw here would
+ * leave the dispatch and fail the watcher's whole tick.
+ */
+export function describeThrown(reason: unknown): { message: string; stack?: string } {
+  let message = UNSHOWABLE_THROWN
+  try {
+    message = String(reason instanceof Error ? reason.message : reason)
+  } catch {
+    // Keep the placeholder.
+  }
+  let stack: string | undefined
+  try {
+    const raw: unknown = reason instanceof Error ? reason.stack : undefined
+    if (typeof raw === 'string' && raw) stack = raw
+  } catch {
+    // No stack.
+  }
+  return { message, stack }
+}
+
 export async function dispatchMatches(
   db: Db,
   watch: WatchRow,
@@ -204,9 +229,8 @@ export async function dispatchMatches(
   type Thrown = { ok: false; error: string; refused: false; status?: undefined; errorCode?: undefined; errorName?: undefined }
   const settled = <T>(channel: string, outcome: PromiseSettledResult<T>): T | Thrown => {
     if (outcome.status === 'fulfilled') return outcome.value
-    const reason: unknown = outcome.reason
-    const message = reason instanceof Error ? reason.message : String(reason)
-    const stack = reason instanceof Error && reason.stack ? redactContactInfo(reason.stack).slice(0, 2000) : undefined
+    const { message, stack: rawStack } = describeThrown(outcome.reason)
+    const stack = rawStack ? redactContactInfo(rawStack).slice(0, 2000) : undefined
     console.error(
       JSON.stringify({
         scope: 'notify',
