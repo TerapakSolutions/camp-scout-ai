@@ -28,7 +28,7 @@ import { checkFacilityWatchable } from '../availability/reserveCaliforniaAdapter
 import { checkFacilityWatchable as checkFlybookWatchable } from '../availability/flybookAdapter.js'
 import { requireUser } from '../auth/authRoutes.js'
 import { readJsonRequestBody } from './jsonBody.js'
-import { JsonBodyReadTimeoutError, JsonBodyTooLargeError } from './requestGuardrails.js'
+import { JsonBodyReadTimeoutError, JsonBodyTooLargeError, isClientGoneBeforeBody } from './requestGuardrails.js'
 
 export interface WatchRouteDeps {
   /** Injectable fetch for the create-time availability probe (tests). */
@@ -479,6 +479,12 @@ export async function handleWatchRoutes(
       // The rest of the body may still be on its way, so the connection is not reused.
       res.setHeader('Connection', 'close')
       sendJson(res, err instanceof JsonBodyTooLargeError ? 413 : 408, { error: err.message })
+      return true
+    }
+    if (isClientGoneBeforeBody(err)) {
+      // The client hung up before its body arrived. Nobody is left to answer, and it is not a
+      // server error.
+      res.destroy()
       return true
     }
     sendJson(res, 500, { error: 'Watch route error.' })

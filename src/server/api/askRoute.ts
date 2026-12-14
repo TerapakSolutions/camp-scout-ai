@@ -47,7 +47,12 @@ import { verifySession } from '../auth/jwt.js'
 import { getDb } from '../db/index.js'
 import { getWatcherStatus } from '../availability/scheduler.js'
 import { evaluateReadiness, type ReadinessResult } from '../health/readiness.js'
-import { JsonBodyReadTimeoutError, JsonBodyTooLargeError } from './requestGuardrails.js'
+import {
+  CLIENT_CLOSED_REQUEST_STATUS,
+  JsonBodyReadTimeoutError,
+  JsonBodyTooLargeError,
+  isClientGoneBeforeBody,
+} from './requestGuardrails.js'
 import { readJsonRequestBody } from './jsonBody.js'
 
 export { readJsonRequestBody }
@@ -547,6 +552,23 @@ export function createAskRouteMiddleware(options: AskRouteMiddlewareOptions = {}
           clientIp,
           authenticatedUser: resolveAuthenticatedUser(req),
           responseStatus: 408,
+          countsTowardBudget: false,
+        })
+        return
+      }
+
+      if (isClientGoneBeforeBody(error)) {
+        // The client hung up before its body arrived. Nobody is left to answer, no provider call
+        // was made, and it is not a server error.
+        res.destroy()
+        finalizeAiRequest({
+          endpoint: pathname,
+          correlationId,
+          provider: effectiveProvider,
+          latencyMs: Date.now() - startedAt,
+          clientIp,
+          authenticatedUser: resolveAuthenticatedUser(req),
+          responseStatus: CLIENT_CLOSED_REQUEST_STATUS,
           countsTowardBudget: false,
         })
         return
