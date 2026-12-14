@@ -54,6 +54,62 @@ describe('redactContactInfo', () => {
     expect(redactContactInfo(input)).toBe(expected)
   })
 
+  // A provider that quotes a message body quotes prose, where the number follows a space. In a
+  // form body that space is `%20` or `+`, so the character before the number is a digit or a `+`.
+  it.each([
+    ['Body=Call%20me%20at%20555%20111%202222', 'Body=Call%20me%20at%20[phone]'],
+    ['Body=Call%20me%20at%20%2B1%20555%20111%202222', 'Body=Call%20me%20at%20[phone]'],
+    ['Body=call%20%28555%29%20111%2D2222%20now', 'Body=call%20[phone]%20now'],
+    ['Body=call%2015551112222', 'Body=call%20[phone]'],
+    ['Body=text+me+at+555-111-2222', 'Body=text+me+at+[phone]'],
+    ['Body=text+me+at+555+111+2222+today', 'Body=text+me+at+[phone]+today'],
+    ['Body=text+me+at+%2B15551112222', 'Body=text+me+at+[phone]'],
+    ['Body=text+me+at+555%2D111%2D2222', 'Body=text+me+at+[phone]'],
+    ['reach a+15551112222 now', 'reach a+[phone] now'],
+    // Only the spaces between the words are encoded; the number keeps its own separators. A form
+    // encoder leaves `-` and `.` as they are, so this is the ordinary shape.
+    ['Body=call%20555.111.2222', 'Body=call%20[phone]'],
+    ['Body=call%20555-111-2222', 'Body=call%20[phone]'],
+    ['Body=call%20555 111 2222', 'Body=call%20[phone]'],
+    ['Body=call%20(555) 111-2222%20now', 'Body=call%20[phone]%20now'],
+    ['Body=call%201-555-111-2222', 'Body=call%20[phone]'],
+    ['Body=call%20+1 555 111 2222', 'Body=call%20[phone]'],
+    // After an encoded line break, colon, comma or equals sign.
+    ['Body=call%0A555-111-2222', 'Body=call%0A[phone]'],
+    ['Body=call%0D%0A555.111.2222', 'Body=call%0D%0A[phone]'],
+    ['Body=phone%3A555.111.2222', 'Body=phone%3A[phone]'],
+    // The encoded space between the colon and the number goes with the number.
+    ['Body=phone%3A%20555%20111%202222', 'Body=phone%3A[phone]'],
+    ['Body=a%2C555-111-2222', 'Body=a%2C[phone]'],
+    ['q=to%3D%2B15551112222', 'q=to%3D[phone]'],
+  ])('redacts a number that follows an encoded space in %j', (input, expected) => {
+    expect(redactContactInfo(input)).toBe(expected)
+  })
+
+  it.each([
+    'Body=Site%20100%20on%202026-08-10',
+    'Body=3+sites+open+on+2026-08-10+at+Upper+Pines',
+    'ts 2026-12-14T10:00:00Z (12345)',
+    'Body=Loop%20A%2C%20site%2012%2C%202%20nights',
+    'Body=code%2021211%20after%2012000ms',
+    'see%20https%3A%2F%2Fwww.recreation.gov%2Fcamping%2Fcampsites%2F10067346',
+    'Body=sites%3A%2012%2C%2014%2C%2015%20on%202026-08-10',
+    'Body=price%3A%2024.50%20x%203',
+    'Body=at%2010%3A30%20on%2008-10',
+  ])('keeps the encoded prose %j unchanged', (input) => {
+    expect(redactContactInfo(input)).toBe(input)
+  })
+
+  // The words before an encoded address are not part of it.
+  it.each([
+    ['Reply%20to%20alice%40example.com', 'Reply%20to%20[email]'],
+    ['Reply%20to%20alice%2Btag%40example.com%20today', 'Reply%20to%20[email]%20today'],
+    ['to=a%40b.co&cc=jane.doe%40example.com', 'to=[email]&cc=[email]'],
+    ['From%3Aalice%40example.com', 'From%3A[email]'],
+  ])('keeps the words around an encoded address in %j', (input, expected) => {
+    expect(redactContactInfo(input)).toBe(expected)
+  })
+
   // A number with no separator between it and the word before it.
   it.each([
     ['To15551112222', 'To[phone]'],
@@ -166,6 +222,19 @@ describe('redactContactInfo', () => {
       const out = redactContactInfo('x'.repeat(MAX_REDACTED_CHARS - 12) + ' To=%2B15551112222&Body=hi')
 
       expect(out).not.toMatch(/\d/)
+    })
+
+    it.each([
+      ['escapes with no at sign', '%2Ba'.repeat(1000)],
+      ['escapes then an at sign with no domain', '%2Ba'.repeat(990) + '%40'],
+      ['encoded spaces and digits', '%201'.repeat(1000)],
+      ['plus signs and digits', '+1'.repeat(2000)],
+    ])('answers quickly for a full 4000 characters of %s', (_name, text) => {
+      expect(text.length).toBeLessThanOrEqual(MAX_REDACTED_CHARS)
+      const started = Date.now()
+      redactContactInfo(text)
+
+      expect(Date.now() - started).toBeLessThan(1_000)
     })
 
     it.each([
