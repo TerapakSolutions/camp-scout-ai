@@ -51,9 +51,17 @@ export type GuardrailSuccess = { ok: true }
 
 export type GuardrailResult = GuardrailSuccess | GuardrailFailure
 
+/**
+ * A setting counts only when the whole value is a positive whole number written in digits.
+ * Anything else is a mistake and gives the default. `parseInt` must not be used here: it keeps the
+ * digits before the first other character, so "1e9" read as 1 and "10s" as 10, and a limit of 1
+ * (1 ms to send a body, or a 1-byte body) refuses every request.
+ */
 function resolvePositiveIntEnv(envName: string, defaultValue: number): number {
-  const parsed = Number.parseInt(process.env[envName] ?? '', 10)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : defaultValue
+  const raw = (process.env[envName] ?? '').trim()
+  if (!/^\d+$/.test(raw)) return defaultValue
+  const parsed = Number(raw)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : defaultValue
 }
 
 export function resolveMaxQuestionLength(): number {
@@ -80,6 +88,16 @@ export function resolveJsonBodyReadTimeoutMs(): number {
 
 export function capJsonBodyReadTimeoutMs(timeoutMs: number): number {
   return Math.min(timeoutMs, MAX_JSON_BODY_READ_TIMEOUT_MS)
+}
+
+/**
+ * The limit for one read. A limit handed to the reader is used only when it is a positive finite
+ * number; otherwise the setting is. setTimeout treats NaN, 0 and a negative delay as 1 ms, which
+ * would give up on any body that does not arrive at once.
+ */
+export function jsonBodyReadTimeoutMsFor(requested: unknown): number {
+  const usable = typeof requested === 'number' && Number.isFinite(requested) && requested > 0
+  return capJsonBodyReadTimeoutMs(usable ? requested : resolveJsonBodyReadTimeoutMs())
 }
 
 export function looksLikeProbePattern(value: string): boolean {
