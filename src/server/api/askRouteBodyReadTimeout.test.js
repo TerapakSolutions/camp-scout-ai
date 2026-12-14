@@ -219,13 +219,27 @@ describe('reading a request body has a time limit', () => {
 
     it('answers 408 and gives the budget room back when a body never finishes', async () => {
       process.env.AI_DAILY_REQUEST_LIMIT = '1'
+      // The time limit runs on a clock this test moves by hand. On a real clock a busy CI runner
+      // could use up the 60 ms before the check below, and the request was already answered
+      // (seen once on CI, 2026-12-14: expected 1 in flight, got 0).
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'queueMicrotask', 'nextTick', 'performance', 'Date'] })
+      let result
+      try {
+        const slow = post(undefined)
+        await settle()
+        // While it is being read the request holds the only slot.
+        expect(aiRequestsInFlight()).toBe(1)
 
-      const slow = post(undefined)
-      await settle()
-      // While it is being read the request holds the only slot.
-      expect(aiRequestsInFlight()).toBe(1)
+        // One millisecond short of the limit it is still waiting.
+        jest.advanceTimersByTime(59)
+        await settle()
+        expect(aiRequestsInFlight()).toBe(1)
 
-      const result = await slow
+        jest.advanceTimersByTime(1)
+        result = await slow
+      } finally {
+        jest.useRealTimers()
+      }
 
       expect(result.status).toBe(408)
       expect(result.headers.connection).toBe('close')
