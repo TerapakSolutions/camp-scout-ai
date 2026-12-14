@@ -170,6 +170,81 @@ describe('dispatchMatches when the email sender throws', () => {
     expect(logLines()[0]).toEqual({ scope: 'notify', msg: 'notify_sender_threw', channel: 'email', error: 'odd stack' })
   })
 
+  // A thrown message with nothing in it would leave "threw: " with no clue what threw.
+  it.each([
+    ['an Error with an empty message', () => new TypeError(''), 'email: threw: TypeError (no message)'],
+    ['an Error with a blank message', () => new RangeError('   '), 'email: threw: RangeError (no message)'],
+    ['an empty string', () => '', 'email: threw: (no message)'],
+    [
+      'an Error with an empty message and a name that cannot be read',
+      () =>
+        Object.defineProperty(new Error(''), 'name', {
+          get: () => {
+            throw new Error('no name')
+          },
+        }),
+      'email: threw: (no message)',
+    ],
+    [
+      'an Error with an empty message and a name that is not text',
+      () => Object.assign(new Error(''), { name: { not: 'text' } }),
+      'email: threw: (no message)',
+    ],
+  ])('says what threw when it throws %s', async (_name, make, expected) => {
+    mockThrown.value = make()
+
+    const result = await run()
+
+    expect(result.errors).toEqual([expected])
+    expect(logLines()[0].error).toBe(expected.replace('email: threw: ', ''))
+  })
+
+  // A sender that throws a huge message must not put all of it in the tick log.
+  describe('a very long thrown message', () => {
+    const long = 'word '.repeat(2000)
+
+    it('is shortened in the result and in the log', async () => {
+      mockThrown.value = new Error(long)
+
+      const result = await run()
+
+      expect(result.errors).toHaveLength(1)
+      expect(result.errors[0].startsWith('email: threw: word word')).toBe(true)
+      expect(result.errors[0].length).toBeLessThanOrEqual('email: threw: '.length + 500)
+      expect(String(logLines()[0].error).length).toBeLessThanOrEqual(500)
+    })
+
+    it('says that it was shortened', async () => {
+      mockThrown.value = new Error(long)
+
+      const result = await run()
+
+      expect(result.errors[0].endsWith('…')).toBe(true)
+      expect(String(logLines()[0].error).endsWith('…')).toBe(true)
+    })
+
+    it('leaves a message of 500 characters as it is', async () => {
+      const text = 'm'.repeat(500)
+      mockThrown.value = new Error(text)
+
+      expect((await run()).errors).toEqual([`email: threw: ${text}`])
+    })
+
+    // Each case is its own dispatch: a second dispatch of the same slot sends nothing.
+    it.each([1, 4, 7, 10, 12, 13, 14, 17, 21, 30])(
+      'leaves no part of a phone number or address when the shortening lands %i characters into them',
+      async (kept) => {
+        mockThrown.value = new Error('x'.repeat(500 - kept - 1) + ' +15551112222 me@example.com and more')
+
+        const result = await run()
+
+        expect(result.errors).toHaveLength(1)
+        expect(result.errors[0]).not.toMatch(/\d|me@|exam/)
+        expect(String(logLines()[0].error)).not.toMatch(/\d|me@|exam/)
+      },
+    )
+  })
+
   it('still logs the stack of an ordinary Error', async () => {
     mockThrown.value = new Error('plain')
 

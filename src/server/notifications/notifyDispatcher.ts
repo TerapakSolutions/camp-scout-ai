@@ -131,19 +131,29 @@ function recordFailure(
 }
 
 const UNSHOWABLE_THROWN = '(a thrown value that cannot be shown)'
+const NO_THROWN_MESSAGE = '(no message)'
+/** The most of a thrown message that is kept, after redaction. A stack is kept to 2000. */
+const MAX_THROWN_MESSAGE_CHARS = 500
 
 /**
  * The message and stack of a thrown value, as text. Anything can be thrown, and reading it can
- * throw again: an object with no prototype has no `toString`, and `message` or `stack` can be a
- * getter that throws or a value that is not text. This never throws, because a throw here would
- * leave the dispatch and fail the watcher's whole tick.
+ * throw again: an object with no prototype has no `toString`, and `message`, `name` or `stack`
+ * can be a getter that throws or a value that is not text. This never throws, because a throw
+ * here would leave the dispatch and fail the watcher's whole tick.
+ *
+ * A message with nothing in it becomes the error's name, so the log still says what threw.
  */
-export function describeThrown(reason: unknown): { message: string; stack?: string } {
+function describeThrown(reason: unknown): { message: string; stack?: string } {
   let message = UNSHOWABLE_THROWN
   try {
     message = String(reason instanceof Error ? reason.message : reason)
+    if (!message.trim()) {
+      message = NO_THROWN_MESSAGE
+      const name: unknown = reason instanceof Error ? reason.name : undefined
+      if (typeof name === 'string' && name.trim()) message = `${name} ${NO_THROWN_MESSAGE}`
+    }
   } catch {
-    // Keep the placeholder.
+    // Keep what was worked out before the throw: the placeholder, or "(no message)".
   }
   let stack: string | undefined
   try {
@@ -153,6 +163,12 @@ export function describeThrown(reason: unknown): { message: string; stack?: stri
     // No stack.
   }
   return { message, stack }
+}
+
+/** Redacted first, then shortened: shortening first could cut a number in half and leave it. */
+function shownThrownMessage(message: string): string {
+  const redacted = redactContactInfo(message)
+  return redacted.length > MAX_THROWN_MESSAGE_CHARS ? `${redacted.slice(0, MAX_THROWN_MESSAGE_CHARS - 1)}…` : redacted
 }
 
 export async function dispatchMatches(
@@ -231,16 +247,17 @@ export async function dispatchMatches(
     if (outcome.status === 'fulfilled') return outcome.value
     const { message, stack: rawStack } = describeThrown(outcome.reason)
     const stack = rawStack ? redactContactInfo(rawStack).slice(0, 2000) : undefined
+    const shown = shownThrownMessage(message)
     console.error(
       JSON.stringify({
         scope: 'notify',
         msg: 'notify_sender_threw',
         channel,
-        error: redactContactInfo(message),
+        error: shown,
         ...(stack ? { stack } : {}),
       }),
     )
-    return { ok: false, error: `threw: ${message}`, refused: false }
+    return { ok: false, error: `threw: ${shown}`, refused: false }
   }
 
   // Counted in a fixed order (SMS, email, push), whatever order the providers answered in.
