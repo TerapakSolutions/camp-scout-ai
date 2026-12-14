@@ -8,6 +8,8 @@ import type { IncomingMessage } from 'node:http'
 import {
   JsonBodyReadTimeoutError,
   JsonBodyTooLargeError,
+  RequestClosedBeforeBodyError,
+  markRequestStreamError,
   capJsonBodyReadTimeoutMs,
   resolveJsonBodyReadTimeoutMs,
   resolveMaxJsonBodyBytes,
@@ -78,8 +80,13 @@ export function readJsonRequestBody(
       })
     })
 
-    req.on('error', (error) => finish(() => reject(error)))
+    req.on('error', (error) =>
+      finish(() => {
+        markRequestStreamError(error)
+        reject(error)
+      }),
+    )
     // The client went away before the body ended. Without this the read waits for the time limit.
-    req.on('close', () => finish(() => reject(new Error('Request closed before the body ended.'))))
+    req.on('close', () => finish(() => reject(new RequestClosedBeforeBodyError())))
   })
 }

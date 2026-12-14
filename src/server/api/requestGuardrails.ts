@@ -192,6 +192,43 @@ export class JsonBodyTooLargeError extends Error {
   }
 }
 
+/**
+ * Recorded when the client hung up before its body arrived. No answer is sent (nobody is left to
+ * read it); 499 is the usual code for "client closed the request", and it keeps these out of the
+ * count of server errors.
+ */
+export const CLIENT_CLOSED_REQUEST_STATUS = 499
+
+export class RequestClosedBeforeBodyError extends Error {
+  constructor(message = 'Request closed before the body ended.') {
+    super(message)
+    this.name = 'RequestClosedBeforeBodyError'
+  }
+}
+
+const requestStreamErrors = new WeakSet<object>()
+
+/**
+ * Marks an error that the request stream itself raised while its body was being read. A request
+ * stream errors only when its connection fails: a reset shows up as "aborted", before `close`.
+ * The error is passed on unchanged; this only lets a route recognise it later.
+ */
+export function markRequestStreamError(error: unknown): void {
+  if (typeof error === 'object' && error !== null) requestStreamErrors.add(error)
+}
+
+/**
+ * Yes when the client went away before its body arrived. Decided by where the error came from,
+ * never by its code or message: a provider call can fail with the same "ECONNRESET", and that
+ * is a real failure.
+ */
+export function isClientGoneBeforeBody(error: unknown): boolean {
+  return (
+    error instanceof RequestClosedBeforeBodyError ||
+    (typeof error === 'object' && error !== null && requestStreamErrors.has(error))
+  )
+}
+
 export class JsonBodyReadTimeoutError extends Error {
   constructor(message = JSON_BODY_READ_TIMEOUT_ERROR) {
     super(message)
