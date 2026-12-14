@@ -22,9 +22,9 @@ const ENCODED_EMAIL_RE =
 /** An encoded `+`, bracket, space, hyphen or dot between digits. */
 const ENCODED_SEPARATOR = '%2B|%28|%29|%20|%2D|%2E'
 const ENCODED_PHONE_CANDIDATE_RE = new RegExp(
-  // It starts right after a whole encoded separator ("at%20555..."), or anywhere that is not
-  // inside a word or an escape.
-  `(?:(?<=${ENCODED_SEPARATOR})|(?<![\\w%]))(?:${ENCODED_SEPARATOR}|[+(])*\\d(?:${ENCODED_SEPARATOR}|[\\d\\s().+-])*\\d(?![\\w])`,
+  // It starts right after any whole escape ("at%20555...", "phone%3A555..."), or anywhere that
+  // is not inside a word or an escape.
+  `(?:(?<=%[0-9A-Fa-f]{2})|(?<![\\w%]))(?:${ENCODED_SEPARATOR}|[+(])*\\d(?:${ENCODED_SEPARATOR}|[\\d\\s().+-])*\\d(?![\\w])`,
   'gi',
 )
 const ENCODED_SEPARATOR_RE = new RegExp(ENCODED_SEPARATOR, 'gi')
@@ -69,10 +69,12 @@ export function redactContactInfo(text: string): string {
   return (
     head
       .replace(ENCODED_EMAIL_RE, '[email]')
-      // Only a candidate that really has an encoded character; the rest is the plain rule's job.
+      // This rule also takes a number with no `%` in it when the number follows an escape
+      // ("call%20555-111-2222"). The plain rule cannot start there: the character before the
+      // number is the `0` of `%20`.
       // The two hex digits of each `%XX` are not part of the number, so they are not counted.
       .replace(ENCODED_PHONE_CANDIDATE_RE, (m) =>
-        /%/.test(m) && digitCount(m.replace(ENCODED_SEPARATOR_RE, '')) >= MIN_PHONE_DIGITS ? '[phone]' : m,
+        digitCount(m.replace(ENCODED_SEPARATOR_RE, '')) >= MIN_PHONE_DIGITS ? '[phone]' : m,
       )
       .replace(EMAIL_RE, '[email]')
       .replace(PHONE_CANDIDATE_RE, (m) => (digitCount(m) >= MIN_PHONE_DIGITS ? '[phone]' : m))
