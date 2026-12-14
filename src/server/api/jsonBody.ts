@@ -9,9 +9,8 @@ import {
   JsonBodyReadTimeoutError,
   JsonBodyTooLargeError,
   RequestClosedBeforeBodyError,
+  jsonBodyReadTimeoutMsFor,
   markRequestStreamError,
-  capJsonBodyReadTimeoutMs,
-  resolveJsonBodyReadTimeoutMs,
   resolveMaxJsonBodyBytes,
 } from './requestGuardrails.js'
 
@@ -27,7 +26,7 @@ export function readJsonRequestBody(
   options: { maxBytes?: number, timeoutMs?: number, whenEmpty?: unknown, destroyWhenTooLarge?: boolean } = {},
 ): Promise<unknown> {
   const maxBytes = options.maxBytes ?? resolveMaxJsonBodyBytes()
-  const timeoutMs = capJsonBodyReadTimeoutMs(options.timeoutMs ?? resolveJsonBodyReadTimeoutMs())
+  const timeoutMs = jsonBodyReadTimeoutMsFor(options.timeoutMs)
 
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
