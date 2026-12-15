@@ -59,9 +59,42 @@ export type GuardrailResult = GuardrailSuccess | GuardrailFailure
  */
 function resolvePositiveIntEnv(envName: string, defaultValue: number): number {
   const raw = (process.env[envName] ?? '').trim()
-  if (!/^\d+$/.test(raw)) return defaultValue
-  const parsed = Number(raw)
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : defaultValue
+  // Unset (or only spaces) is the normal case: the default, silently.
+  if (raw === '') return defaultValue
+  const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN
+  if (Number.isSafeInteger(parsed) && parsed > 0) return parsed
+  warnIgnoredSetting(envName, raw, defaultValue)
+  return defaultValue
+}
+
+/** Settings already warned about, as `name=value`. The readers run on every request. */
+const warnedIgnoredSettings = new Set<string>()
+const MAX_LOGGED_SETTING_CHARS = 40
+
+/**
+ * A setting that is set but cannot be read gives the default, which can be LARGER than intended
+ * (`API_MAX_JSON_BODY_BYTES=1024b` gives 16 384). Say so once per setting and value, so a typo shows
+ * in the logs instead of quietly changing a limit.
+ */
+function warnIgnoredSetting(envName: string, raw: string, defaultValue: number): void {
+  const key = `${envName}=${raw}`
+  if (warnedIgnoredSettings.has(key)) return
+  warnedIgnoredSettings.add(key)
+  const value = raw.length > MAX_LOGGED_SETTING_CHARS ? `${raw.slice(0, MAX_LOGGED_SETTING_CHARS)}…` : raw
+  process.stderr.write(
+    `[settings warn] ${JSON.stringify({
+      level: 'warning',
+      reason: 'limit_setting_ignored',
+      setting: envName,
+      value,
+      usingDefault: defaultValue,
+    })}\n`,
+  )
+}
+
+/** Tests only: forget which settings were warned about. */
+export function __resetIgnoredSettingWarningsForTests(): void {
+  warnedIgnoredSettings.clear()
 }
 
 export function resolveMaxQuestionLength(): number {
