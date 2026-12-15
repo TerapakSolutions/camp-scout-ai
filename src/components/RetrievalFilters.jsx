@@ -116,6 +116,7 @@ export default function RetrievalFilters({
           {isGeneratingAnswer ? 'Generating…' : 'Generate Answer'}
         </button>
       </div>
+      <p className="text-xs text-gray-500">Your answer appears just below this box.</p>
     </form>
   )
 }

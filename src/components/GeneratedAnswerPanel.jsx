@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { FiChevronDown, FiChevronUp, FiExternalLink } from 'react-icons/fi'
 import { getDocumentTypeLabel } from '../data/knowledgeSchema.js'
 
@@ -51,6 +51,17 @@ export default function GeneratedAnswerPanel({
   errorMessage,
 }) {
   const [showEvidence, setShowEvidence] = useState(false)
+  const panelRef = useRef(null)
+
+  // Bring the answer into view when one starts, so the user sees where it appears (prod 2026-12-15:
+  // the answer arrived below the fold and nothing pointed to it). Once per question, not per update.
+  useEffect(() => {
+    if (status !== 'loading') return
+    const panel = panelRef.current
+    if (panel && typeof panel.scrollIntoView === 'function') {
+      panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [status])
 
   if (status === 'idle') {
     return null
@@ -60,7 +71,8 @@ export default function GeneratedAnswerPanel({
 
   return (
     <section
-      className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-4"
+      ref={panelRef}
+      className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-4 scroll-mt-4"
       aria-label="Generated answer"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">

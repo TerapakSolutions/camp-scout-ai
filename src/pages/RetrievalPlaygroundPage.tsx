@@ -205,12 +205,6 @@ export default function RetrievalPlaygroundPage() {
         />
       )}
 
-      <QuestionHistoryPanel
-        history={questionHistory}
-        onSelect={handleHistorySelect}
-        onClear={handleClearHistory}
-      />
-
       <GeneratedAnswerPanel
         status={answerState.status}
         answer={'answer' in answerState ? answerState.answer : undefined}
@@ -223,6 +217,13 @@ export default function RetrievalPlaygroundPage() {
         contradictionWarning={'contradictionWarning' in answerState ? answerState.contradictionWarning : undefined}
         model={'model' in answerState ? answerState.model : undefined}
         errorMessage={'errorMessage' in answerState ? answerState.errorMessage : undefined}
+      />
+
+      {/* Below the answer: with a long history the answer used to render under the whole list, off-screen. */}
+      <QuestionHistoryPanel
+        history={questionHistory}
+        onSelect={handleHistorySelect}
+        onClear={handleClearHistory}
       />
 
       {submittedQuery && (
