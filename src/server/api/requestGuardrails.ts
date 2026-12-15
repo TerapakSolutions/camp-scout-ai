@@ -80,6 +80,16 @@ export function resolveMaxJsonBodyBytes(): number {
   return resolvePositiveIntEnv(API_MAX_JSON_BODY_BYTES_ENV, DEFAULT_MAX_JSON_BODY_BYTES)
 }
 
+/**
+ * The size limit for one read. A limit handed to the reader is used only when it is a positive
+ * finite number; otherwise the setting is. The reader refuses a body when `totalBytes > maxBytes`,
+ * and that is never true for NaN, so a NaN limit would read a body of any size.
+ */
+export function jsonBodyMaxBytesFor(requested: unknown): number {
+  const usable = typeof requested === 'number' && Number.isFinite(requested) && requested > 0
+  return usable ? requested : resolveMaxJsonBodyBytes()
+}
+
 export function resolveJsonBodyReadTimeoutMs(): number {
   return capJsonBodyReadTimeoutMs(
     resolvePositiveIntEnv(API_JSON_BODY_READ_TIMEOUT_MS_ENV, DEFAULT_JSON_BODY_READ_TIMEOUT_MS),
