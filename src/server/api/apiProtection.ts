@@ -8,6 +8,7 @@ import type { IncomingMessage } from 'node:http'
 
 import type { ApiErrorResponse } from '../../shared/types/api.js'
 import { resolveAnswerProviderName, type AnswerProviderName } from '../openai/createAnswerProvider.js'
+import { CLEAN_WHOLE_NUMBER, warnUnclearLimitSetting } from './requestGuardrails.js'
 
 export const CAMP_SCOUT_API_TOKEN_ENV = 'CAMP_SCOUT_API_TOKEN'
 export const API_RATE_LIMIT_ASK_ENV = 'API_RATE_LIMIT_ASK_PER_MINUTE'
@@ -151,8 +152,14 @@ export function resolveClientIp(req: IncomingMessage): string {
 }
 
 function resolveRateLimit(envName: string, defaultValue: number): number {
-  const parsed = Number.parseInt(process.env[envName] ?? '', 10)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : defaultValue
+  const raw = (process.env[envName] ?? '').trim()
+  const parsed = Number.parseInt(raw, 10)
+  const result = Number.isFinite(parsed) && parsed > 0 ? parsed : defaultValue
+  // The value read is kept as before; a setting that is not a clean whole number is warned about once.
+  if (raw !== '' && (!CLEAN_WHOLE_NUMBER.test(raw) || !(parsed > 0))) {
+    warnUnclearLimitSetting(envName, raw, result)
+  }
+  return result
 }
 
 export function resolveRouteRateLimit(route: string): number {

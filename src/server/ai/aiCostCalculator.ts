@@ -6,6 +6,7 @@
  */
 
 import { resolveActiveModel } from './aiProviderConfig.js'
+import { CLEAN_DECIMAL, warnUnclearLimitSetting } from '../api/requestGuardrails.js'
 
 export const AI_INPUT_COST_PER_MILLION_ENV = 'AI_INPUT_COST_PER_MILLION'
 export const AI_OUTPUT_COST_PER_MILLION_ENV = 'AI_OUTPUT_COST_PER_MILLION'
@@ -93,16 +94,32 @@ function highestKnownPricing(at: Date): ModelPricing {
  * gpt-4o-mini override price Gemini would undercount Gemini spend about 5x.
  */
 function applyOpenAiOverrides(pricing: ModelPricing): ModelPricing {
-  const inputOverride = Number.parseFloat(process.env[AI_INPUT_COST_PER_MILLION_ENV] ?? '')
-  const outputOverride = Number.parseFloat(process.env[AI_OUTPUT_COST_PER_MILLION_ENV] ?? '')
   return {
-    inputCostPerMillion: Number.isFinite(inputOverride) && inputOverride >= 0
-      ? inputOverride
-      : pricing.inputCostPerMillion,
-    outputCostPerMillion: Number.isFinite(outputOverride) && outputOverride >= 0
-      ? outputOverride
-      : pricing.outputCostPerMillion,
+    inputCostPerMillion: readPriceOverride(AI_INPUT_COST_PER_MILLION_ENV) ?? pricing.inputCostPerMillion,
+    outputCostPerMillion: readPriceOverride(AI_OUTPUT_COST_PER_MILLION_ENV) ?? pricing.outputCostPerMillion,
   }
+}
+
+/**
+ * A price override must be above 0. A price of 0 made every token free, so the dollar budget could
+ * never trip; it is now ignored and the model's price is used. A value that is not a clean decimal
+ * is warned about once; the number read from its front is still used, as before.
+ */
+function readPriceOverride(envName: string): number | undefined {
+  const raw = (process.env[envName] ?? '').trim()
+  if (raw === '') return undefined
+  const parsed = Number.parseFloat(raw)
+  const result = Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  if (!CLEAN_DECIMAL.test(raw) || result === undefined) {
+    warnUnclearLimitSetting(envName, raw, result ?? 'model price')
+  }
+  return result
+}
+
+/** Startup check: read both overrides once, so an unclear one is warned about at boot. */
+export function checkPriceOverrideSettings(): void {
+  readPriceOverride(AI_INPUT_COST_PER_MILLION_ENV)
+  readPriceOverride(AI_OUTPUT_COST_PER_MILLION_ENV)
 }
 
 /**

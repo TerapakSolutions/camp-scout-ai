@@ -92,6 +92,19 @@ function writeSettingWarning(envName: string, raw: string, fields: Record<string
   )
 }
 
+/**
+ * A spend or limit setting that is set but is not a clean number: say what is used instead, once per
+ * setting and value. `using` is the number in use, or a phrase ("no limit", "default", ...).
+ */
+export function warnUnclearLimitSetting(envName: string, raw: string, using: number | string): void {
+  writeSettingWarning(envName, raw, { reason: 'limit_setting_unclear', using })
+}
+
+/** A whole number with no sign, unit or spaces inside, such as `2500`. */
+export const CLEAN_WHOLE_NUMBER = /^\d+$/
+/** A plain decimal with no sign, unit or spaces inside, such as `1.00` or `0.01`. */
+export const CLEAN_DECIMAL = /^\d+(\.\d+)?$/
+
 /** Tests only: forget which settings were warned about. */
 export function __resetIgnoredSettingWarningsForTests(): void {
   warnedIgnoredSettings.clear()

@@ -32,6 +32,7 @@ const { setProviderAccountAlert } = require('../src/server/notifications/provide
 const { getDb } = require('../src/server/db/index.ts')
 const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 const { checkLimitSettingsAtStartup } = require('../src/server/api/requestGuardrails.ts')
+const { checkAiLimitSettingsAtStartup } = require('../src/server/ai/aiLimitSettingsAtStartup.ts')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const STATIC_ROOT = join(__dirname, '../dist')
@@ -176,6 +177,8 @@ server.listen(PORT, '0.0.0.0', () => {
   // A request limit setting that is ignored or capped shows in the startup logs, not on the first
   // request that reads it.
   checkLimitSettingsAtStartup()
+  // The same for the settings that bound AI spend (budgets, cost cap, token and rate limits).
+  checkAiLimitSettingsAtStartup()
 
   // Tell the owner when a booking site refuses us. Unconfigured, a refusal is only logged.
   if (pushoverConfigured()) {
