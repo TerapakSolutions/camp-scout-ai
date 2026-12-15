@@ -31,6 +31,7 @@ const { pushoverConfigured, sendPushover } = require('../src/server/notification
 const { setProviderAccountAlert } = require('../src/server/notifications/providerAccountAlert.ts')
 const { getDb } = require('../src/server/db/index.ts')
 const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
+const { checkLimitSettingsAtStartup } = require('../src/server/api/requestGuardrails.ts')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const STATIC_ROOT = join(__dirname, '../dist')
@@ -171,6 +172,10 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Camp Scout AI listening on http://0.0.0.0:${PORT}`)
+
+  // A request limit setting that is ignored or capped shows in the startup logs, not on the first
+  // request that reads it.
+  checkLimitSettingsAtStartup()
 
   // Tell the owner when a booking site refuses us. Unconfigured, a refusal is only logged.
   if (pushoverConfigured()) {

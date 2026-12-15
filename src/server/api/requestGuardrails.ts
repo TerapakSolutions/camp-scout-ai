@@ -77,18 +77,18 @@ const MAX_LOGGED_SETTING_CHARS = 40
  * in the logs instead of quietly changing a limit.
  */
 function warnIgnoredSetting(envName: string, raw: string, defaultValue: number): void {
+  writeSettingWarning(envName, raw, { reason: 'limit_setting_ignored', usingDefault: defaultValue })
+}
+
+/** One `[settings warn]` line per setting and value, whatever the reason. */
+function writeSettingWarning(envName: string, raw: string, fields: Record<string, unknown>): void {
   const key = `${envName}=${raw}`
   if (warnedIgnoredSettings.has(key)) return
   warnedIgnoredSettings.add(key)
   const value = raw.length > MAX_LOGGED_SETTING_CHARS ? `${raw.slice(0, MAX_LOGGED_SETTING_CHARS)}…` : raw
+  const { reason, ...rest } = fields
   process.stderr.write(
-    `[settings warn] ${JSON.stringify({
-      level: 'warning',
-      reason: 'limit_setting_ignored',
-      setting: envName,
-      value,
-      usingDefault: defaultValue,
-    })}\n`,
+    `[settings warn] ${JSON.stringify({ level: 'warning', reason, setting: envName, value, ...rest })}\n`,
   )
 }
 
@@ -124,9 +124,30 @@ export function jsonBodyMaxBytesFor(requested: unknown): number {
 }
 
 export function resolveJsonBodyReadTimeoutMs(): number {
-  return capJsonBodyReadTimeoutMs(
-    resolvePositiveIntEnv(API_JSON_BODY_READ_TIMEOUT_MS_ENV, DEFAULT_JSON_BODY_READ_TIMEOUT_MS),
-  )
+  const setting = resolvePositiveIntEnv(API_JSON_BODY_READ_TIMEOUT_MS_ENV, DEFAULT_JSON_BODY_READ_TIMEOUT_MS)
+  if (setting > MAX_JSON_BODY_READ_TIMEOUT_MS) {
+    // The limit set is not the limit used: say so once, like an ignored setting.
+    writeSettingWarning(
+      API_JSON_BODY_READ_TIMEOUT_MS_ENV,
+      (process.env[API_JSON_BODY_READ_TIMEOUT_MS_ENV] ?? '').trim(),
+      { reason: 'limit_setting_capped', using: MAX_JSON_BODY_READ_TIMEOUT_MS },
+    )
+  }
+  return capJsonBodyReadTimeoutMs(setting)
+}
+
+/**
+ * Reads every request limit once, so a setting that is ignored or capped is warned about in the
+ * startup logs instead of on the first request that happens to read it (Tier 2 review of #125: a
+ * server with two bad settings logged nothing at boot). The production server calls this when it
+ * starts listening. Each warning is still written once per setting and value.
+ */
+export function checkLimitSettingsAtStartup(): void {
+  resolveMaxQuestionLength()
+  resolveMaxTopDocumentCount()
+  resolveMaxCampgroundIdLength()
+  resolveMaxJsonBodyBytes()
+  resolveJsonBodyReadTimeoutMs()
 }
 
 export function capJsonBodyReadTimeoutMs(timeoutMs: number): number {
