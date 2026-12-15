@@ -4,6 +4,7 @@
  */
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from './answerProvider.js'
+import { CLEAN_WHOLE_NUMBER, warnUnclearLimitSetting } from '../api/requestGuardrails.js'
 
 export const CHARS_PER_TOKEN_ESTIMATE = 4
 export const DEFAULT_MAX_CONTEXT_TOKENS = 2000
@@ -25,6 +26,14 @@ export function estimateTokenCount(text: string): number {
   return Math.ceil(normalized.length / CHARS_PER_TOKEN_ESTIMATE)
 }
 
+/** The value read is kept as before; a setting that is not a clean whole number is warned about once. */
+function warnIfUnclearTokenSetting(envName: string, envValue: string | undefined, result: number | undefined): void {
+  const raw = (envValue ?? '').trim()
+  if (raw !== '' && (!CLEAN_WHOLE_NUMBER.test(raw) || result === undefined)) {
+    warnUnclearLimitSetting(envName, raw, result ?? 'default')
+  }
+}
+
 export function resolveMaxContextTokens(explicitMaxTokens?: number): number {
   if (typeof explicitMaxTokens === 'number' && explicitMaxTokens > 0) {
     return explicitMaxTokens
@@ -32,11 +41,9 @@ export function resolveMaxContextTokens(explicitMaxTokens?: number): number {
 
   const envValue = process.env[OPENAI_MAX_CONTEXT_TOKENS_ENV]
   const parsed = envValue ? Number.parseInt(envValue, 10) : Number.NaN
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return parsed
-  }
-
-  return DEFAULT_MAX_CONTEXT_TOKENS
+  const result = Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  warnIfUnclearTokenSetting(OPENAI_MAX_CONTEXT_TOKENS_ENV, envValue, result)
+  return result ?? DEFAULT_MAX_CONTEXT_TOKENS
 }
 
 export function resolveMaxOutputTokens(
@@ -49,11 +56,9 @@ export function resolveMaxOutputTokens(
 
   const envValue = process.env[OPENAI_MAX_OUTPUT_TOKENS_ENV]
   const parsed = envValue ? Number.parseInt(envValue, 10) : Number.NaN
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return parsed
-  }
-
-  return defaultValue
+  const result = Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  warnIfUnclearTokenSetting(OPENAI_MAX_OUTPUT_TOKENS_ENV, envValue, result)
+  return result ?? defaultValue
 }
 
 export function truncateTextToTokenBudget(text: string, maxTokens: number): TruncationResult {
