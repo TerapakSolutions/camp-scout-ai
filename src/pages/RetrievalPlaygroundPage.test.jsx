@@ -175,6 +175,43 @@ describe('RetrievalPlaygroundPage', () => {
     })
   })
 
+  // Prod, 2026-12-15: with 11 questions in history the answer rendered below the whole "Recent
+  // questions" list, off-screen, and the page looked like it had done nothing.
+  it('shows the generated answer above the recent questions list', async () => {
+    window.localStorage.clear()
+    jest.mocked(postAsk).mockResolvedValue({
+      status: 'success',
+      answer: 'Generated answer text.',
+      citations: [],
+      model: 'gpt-4o-mini',
+    })
+
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <RetrievalPlaygroundPage />
+      </MemoryRouter>
+    )
+
+    await user.type(
+      screen.getByLabelText('Enter a question to retrieve knowledge'),
+      'bear food storage'
+    )
+    await user.click(screen.getByRole('button', { name: 'Generate Answer' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Generated answer text.')).toBeInTheDocument()
+    })
+
+    const generatedAnswer = screen.getByLabelText('Generated answer')
+    const recentQuestions = screen.getByText('Recent questions')
+
+    expect(
+      generatedAnswer.compareDocumentPosition(recentQuestions) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    window.localStorage.clear()
+  })
+
   it('keeps retrieval debug panels below the generated answer', async () => {
     jest.mocked(postAsk).mockResolvedValue({
       status: 'success',
