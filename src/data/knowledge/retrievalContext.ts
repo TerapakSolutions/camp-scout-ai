@@ -53,11 +53,14 @@ export function buildRetrievalContext({
   results = [],
   maxContextTokens,
   pricingSection = '',
+  verifiedSection = '',
 }: {
   question?: string
   results?: RetrievalResult[]
   maxContextTokens?: number
   pricingSection?: string
+  /** Curated official data (e.g. elevations). Goes BEFORE the documents, so a cut context keeps it. */
+  verifiedSection?: string
 } = {}): RetrievalContext {
   const trimmedQuestion = question.trim()
 
@@ -90,6 +93,7 @@ export function buildRetrievalContext({
   let promptContext = [
     trimmedQuestion ? `User question: ${trimmedQuestion}` : null,
     '',
+    verifiedSection ? `${verifiedSection}\n` : null,
     'The following official campground knowledge may help answer the question:',
     '',
     contextBlocks.join('\n\n---\n\n'),

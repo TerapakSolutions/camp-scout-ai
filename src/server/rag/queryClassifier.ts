@@ -149,6 +149,7 @@ function formatCampgroundList(campgroundNames) {
 export type PriceGuardrailOptions = {
   isPriceQuestion?: boolean
   isCheapestQuestion?: boolean
+  isElevationQuestion?: boolean
 }
 
 /**
