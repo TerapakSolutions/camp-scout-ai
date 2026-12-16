@@ -57,14 +57,18 @@ describe('what the excerpts cover', () => {
 })
 
 describe("the owner's question, through the real answer pipeline", () => {
-  it('sends instructions that name Donner as the only campground CHECKED, not the only one there is', async () => {
+  // Since the elevation table (feat/campground-elevation), an elevation question's ranking covers the
+  // campgrounds in that table, not the retrieved excerpts (all Donner). The excerpt-names path is
+  // still pinned by 'says the excerpts are a selection, and names the campgrounds they cover'.
+  it('sends instructions that say the excerpts are not the full list, and scope the ranking to the elevation table', async () => {
     let sent
     const provider = { name: 'fake', generateAnswer: async (request) => { sent = request; return { text: 'stub', model: 'stub' } } }
 
     await generateGroundedAnswer({ question: 'need the highest elevation campground you have.', campgroundId: '', answerProvider: provider })
 
     expect(sent.instructions).toMatch(/not the full list of campgrounds/)
-    expect(sent.instructions).toContain('Donner Memorial State Park Campground')
+    expect(sent.instructions).toMatch(/covers only the campgrounds in the verified campground elevations section/)
+    expect(sent.instructions).not.toMatch(/covers only Donner/)
     expect(sent.instructions).not.toMatch(/California State Parks, the California State Parks/)
   })
 })

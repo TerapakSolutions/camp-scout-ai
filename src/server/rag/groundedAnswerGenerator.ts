@@ -27,6 +27,11 @@ import {
   sortResultsForPriceQuestion,
 } from '../../data/knowledge/campgroundPricing.js'
 import { getQueryIntent } from '../../data/knowledge/queryTokens.js'
+import {
+  buildElevationGuardrailRules,
+  buildVerifiedElevationPromptSection,
+  isElevationQuestion,
+} from '../../data/knowledge/campgroundElevation.js'
 import { createAnswerProvider } from '../openai/createAnswerProvider.js'
 import { DEFAULT_MAX_OUTPUT_TOKENS } from '../openai/answerProvider.js'
 import { logOpenAiDiagnostic } from '../openai/logOpenAiDiagnostic.js'
@@ -127,7 +132,9 @@ export function buildGroundedAnswerInstructions(
     // Prod 2026-12-15: 3 excerpts about Donner became "only one campground is available".
     '11. The excerpts are a small selection retrieved for this question, not the full list of campgrounds Camp Scout covers. ' +
       'Never say a campground is the only one available, or that these are all the campgrounds. ' +
-      (coveredCampgrounds.length > 0
+      (priceOptions.isElevationQuestion === true
+        ? 'If the question compares or ranks campgrounds, say your answer covers only the campgrounds in the verified campground elevations section.'
+        : coveredCampgrounds.length > 0
         ? `If the question compares or ranks campgrounds, say your answer covers only ${formatNameList(coveredCampgrounds)}.`
         : 'If the question compares or ranks campgrounds, say your answer covers only the campgrounds in the excerpts.'),
   ]
@@ -136,6 +143,9 @@ export function buildGroundedAnswerInstructions(
     isPriceQuestion: priceOptions.isPriceQuestion === true,
     isCheapestQuestion: priceOptions.isCheapestQuestion === true,
   })
+  if (priceOptions.isElevationQuestion === true) {
+    guardrailRules.push(...buildElevationGuardrailRules())
+  }
 
   if (guardrailRules.length === 0) {
     return baseRules.join('\n')
@@ -247,6 +257,7 @@ export async function generateGroundedAnswer({
 
   const queryClassification = classifyQuery(trimmedQuestion)
   const queryIntent = getQueryIntent(trimmedQuestion)
+  const elevationQuestion = isElevationQuestion(trimmedQuestion)
 
   if (queryClassification.shouldShortCircuit && queryClassification.shortCircuitMessage) {
     return buildGuardrailAnswerResponse(queryClassification.shortCircuitMessage)
@@ -300,6 +311,7 @@ export async function generateGroundedAnswer({
     results: relevantResults,
     maxContextTokens,
     pricingSection,
+    verifiedSection: elevationQuestion ? buildVerifiedElevationPromptSection() : '',
   })
 
   const providerInstance = answerProvider ?? createAnswerProvider({
@@ -326,6 +338,7 @@ export async function generateGroundedAnswer({
       {
         isPriceQuestion: queryIntent.isPriceQuestion,
         isCheapestQuestion: queryIntent.isCheapestQuestion,
+        isElevationQuestion: elevationQuestion,
       },
     ),
     input: context.promptContext,
