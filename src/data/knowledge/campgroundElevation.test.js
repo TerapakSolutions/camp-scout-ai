@@ -98,7 +98,9 @@ describe('the verified elevation section', () => {
     }
   })
 
-  it('says how many of the campgrounds publish an elevation, and names the rest', () => {
+  it('says how many of the campgrounds publish an elevation, and names the rest without claiming none exists', () => {
+    expect(section).toContain('No verified elevation on file for: ')
+    expect(section).not.toMatch(/No official elevation published/)
     expect(section).toContain(`${CAMPGROUND_ELEVATIONS.length} of ${campgrounds.length} campgrounds`)
     const missing = campgrounds.filter((c) => !CAMPGROUND_ELEVATIONS.some((e) => e.campgroundId === c.id))
     for (const c of missing) expect(section).toContain(c.name)
@@ -130,7 +132,18 @@ describe("the owner's question, through the real answer pipeline", () => {
     expect(sent.input).toContain('1. Silver Lake West Campground — 7,200 ft (the lake\'s elevation)')
     expect(sent.input).toContain("Donner Memorial State Park Campground — 6,000 ft (the park's elevation)")
     expect(sent.input).toContain('5 of 23 campgrounds publish one')
-    expect(sent.instructions).toMatch(/Use ONLY the elevations in the verified campground elevations section/)
+    expect(sent.instructions).toMatch(/use ONLY the elevations in the verified campground elevations section/)
+    // Rule 11 used to name only the retrieved excerpts (all Donner) as what a ranking covers,
+    // contradicting the elevation section's 5 campgrounds.
+    expect(sent.instructions).not.toMatch(/covers only Donner/)
+    expect(sent.instructions).toMatch(/covers only the campgrounds in the verified campground elevations section/)
+  })
+
+  it('still lets a trail question use the trail climb its document states', async () => {
+    const { sent, provider } = stub()
+    await generateGroundedAnswer({ question: "what's the elevation gain on the Fern Canyon trail at Van Damme?", campgroundId: '', answerProvider: provider })
+
+    expect(sent.instructions).toMatch(/Trail climbs, park ranges and peaks stated in the excerpts may be cited as stated/)
   })
 
   it('leaves other questions alone', async () => {

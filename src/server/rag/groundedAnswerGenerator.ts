@@ -132,7 +132,9 @@ export function buildGroundedAnswerInstructions(
     // Prod 2026-12-15: 3 excerpts about Donner became "only one campground is available".
     '11. The excerpts are a small selection retrieved for this question, not the full list of campgrounds Camp Scout covers. ' +
       'Never say a campground is the only one available, or that these are all the campgrounds. ' +
-      (coveredCampgrounds.length > 0
+      (priceOptions.isElevationQuestion === true
+        ? 'If the question compares or ranks campgrounds, say your answer covers only the campgrounds in the verified campground elevations section.'
+        : coveredCampgrounds.length > 0
         ? `If the question compares or ranks campgrounds, say your answer covers only ${formatNameList(coveredCampgrounds)}.`
         : 'If the question compares or ranks campgrounds, say your answer covers only the campgrounds in the excerpts.'),
   ]

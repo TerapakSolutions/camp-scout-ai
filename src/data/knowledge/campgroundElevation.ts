@@ -105,14 +105,15 @@ export function buildVerifiedElevationPromptSection(): string {
     ),
   ]
   if (missing.length > 0) {
-    lines.push('', `No official elevation published for: ${missing.join('; ')}.`)
+    lines.push('', `No verified elevation on file for: ${missing.join('; ')}.`)
   }
   return lines.join('\n')
 }
 
 export function buildElevationGuardrailRules(): string[] {
   return [
-    'This question is about elevation. Use ONLY the elevations in the verified campground elevations section; never estimate or recall one.',
+    "This question is about elevation. For a campground's elevation, use ONLY the elevations in the verified campground elevations section; never estimate or recall one.",
+    "Trail climbs, park ranges and peaks stated in the excerpts may be cited as stated, but never as a campground's elevation.",
     'Rank or compare only the campgrounds listed there, and say that official elevations are published for only the number of campgrounds it states.',
     "Say when a number is the park's or the lake's elevation rather than the campground's, as the section marks it.",
     'Cite the organization named beside each elevation.',
