@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FiChevronDown, FiChevronUp, FiExternalLink } from 'react-icons/fi'
 import { getDocumentTypeLabel } from '../data/knowledgeSchema.js'
+import AnswerText from './AnswerText'
 
 /**
  * @typedef {import('../server/rag/groundedAnswerGenerator.js').GroundedAnswerCitation} GroundedAnswerCitation
@@ -127,7 +128,7 @@ export default function GeneratedAnswerPanel({
           )}
 
           {renderedAnswer && (
-            <p className="text-sm text-gray-800 whitespace-pre-line">{renderedAnswer}</p>
+            <AnswerText text={renderedAnswer} />
           )}
 
           {sources.length > 0 && <SourceList sources={sources} />}
