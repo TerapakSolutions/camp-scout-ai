@@ -1,4 +1,5 @@
 import React from 'react'
+import AnswerText from './AnswerText'
 import { FiExternalLink } from 'react-icons/fi'
 import { getDocumentTypeLabel } from '../data/knowledgeSchema.js'
 
@@ -51,7 +52,7 @@ export default function AskAnswerPanel({
       )}
 
       {answer && !isLoading && !error && (
-        <p className="text-sm text-gray-800 whitespace-pre-line">{answer}</p>
+        <AnswerText text={answer} />
       )}
 
       {citations.length > 0 && !isLoading && !error && (
