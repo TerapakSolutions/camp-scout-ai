@@ -59,7 +59,7 @@ export function buildRetrievalContext({
   results?: RetrievalResult[]
   maxContextTokens?: number
   pricingSection?: string
-  /** Curated official data (e.g. elevations). Goes BEFORE the documents, so a cut context keeps it. */
+  /** Curated official data (e.g. elevations). Goes after the question, outside maxContextTokens. */
   verifiedSection?: string
 } = {}): RetrievalContext {
   const trimmedQuestion = question.trim()
@@ -93,7 +93,6 @@ export function buildRetrievalContext({
   let promptContext = [
     trimmedQuestion ? `User question: ${trimmedQuestion}` : null,
     '',
-    verifiedSection ? `${verifiedSection}\n` : null,
     'The following official campground knowledge may help answer the question:',
     '',
     contextBlocks.join('\n\n---\n\n'),
@@ -108,6 +107,14 @@ export function buildRetrievalContext({
     const cappedPrompt = truncateTextToTokenBudget(promptContext, maxContextTokens)
     promptContext = cappedPrompt.text
     contextTruncated = cappedPrompt.truncated
+  }
+
+  // Curated official data gets its own room, outside the document budget, right after the
+  // question (Tier 1 on #133: inside the budget it pushed 2 of 3 documents out).
+  if (verifiedSection) {
+    const questionLine = trimmedQuestion ? `User question: ${trimmedQuestion}\n` : ''
+    const rest = questionLine && promptContext.startsWith(questionLine) ? promptContext.slice(questionLine.length) : promptContext
+    promptContext = `${questionLine}\n${verifiedSection}\n${rest}`
   }
 
   return {

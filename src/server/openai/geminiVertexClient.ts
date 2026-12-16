@@ -149,7 +149,10 @@ export function createGeminiAnswerProvider(options: GeminiAnswerProviderOptions 
       const config = resolveGeminiConfig(options)
       const model = nonEmpty(request?.model) ?? defaultModel
       const maxOutputTokens = resolveMaxOutputTokens(request?.maxOutputTokens, defaultMaxOutputTokens)
-      const cappedInput = truncateTextToTokenBudget(rawInput, resolveMaxContextTokens())
+      const cappedInput = truncateTextToTokenBudget(
+        rawInput,
+        resolveMaxContextTokens() + Math.max(0, request?.extraContextTokens ?? 0),
+      )
       const input = cappedInput.text
 
       logOpenAiDiagnostic('gemini.generateAnswer.request', {

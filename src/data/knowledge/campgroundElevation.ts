@@ -84,7 +84,10 @@ export const CAMPGROUND_ELEVATIONS: CampgroundElevation[] = [
   },
 ]
 
-const ELEVATION_WORDS = /\b(elevations?|altitudes?|above sea level)\b/i
+// "highest/lowest campground" must be adjacent ("highest rated campground" is not about elevation),
+// and not followed by a price or rating word ("lowest campground fee").
+const ELEVATION_WORDS =
+  /\b(elevations?|altitudes?|above sea level|how high is|feet up|(highest|lowest) (campgrounds?|campsites?)(?!\s+(fees?|prices?|costs?|rates?|ratings?)\b))\b/i
 
 export function isElevationQuestion(question: string): boolean {
   return ELEVATION_WORDS.test(question)
@@ -93,19 +96,22 @@ export function isElevationQuestion(question: string): boolean {
 const feet = (n: number) => `${n.toLocaleString('en-US')} ft`
 const KIND_LABEL = { campground: 'campground elevation', park: "the park's elevation", lake: "the lake's elevation" }
 
+/**
+ * Compact on purpose (Tier 1 on #133): the section has its own room in the context, outside the
+ * document budget, so it must stay small. The quotes stay in this file as the record.
+ */
 export function buildVerifiedElevationPromptSection(): string {
   const ranked = [...CAMPGROUND_ELEVATIONS].sort((a, b) => b.elevationFt - a.elevationFt)
-  const listed = new Set(ranked.map((entry) => entry.campgroundId))
-  const missing = campgrounds.filter((campground) => !listed.has(campground.id)).map((campground) => campground.name)
+  const missing = campgrounds.length - ranked.length
 
   const lines = [
     `Verified campground elevations (official sources; ${ranked.length} of ${campgrounds.length} campgrounds publish one), highest first:`,
     ...ranked.map(
-      (entry, index) => `${index + 1}. ${entry.campgroundName} — ${feet(entry.elevationFt)} (${KIND_LABEL[entry.kind]}) — ${entry.sourceName}: "${entry.quote}"`,
+      (entry, index) => `${index + 1}. ${entry.campgroundName} — ${feet(entry.elevationFt)} (${KIND_LABEL[entry.kind]}) — ${entry.sourceName}`,
     ),
   ]
-  if (missing.length > 0) {
-    lines.push('', `No verified elevation on file for: ${missing.join('; ')}.`)
+  if (missing > 0) {
+    lines.push(`Any campground not listed here has no verified elevation on file (${missing} of ${campgrounds.length}).`)
   }
   return lines.join('\n')
 }
