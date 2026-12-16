@@ -49,6 +49,8 @@ export interface UniqueSourceReference {
   sourceName: string
   sourceUrl: string
   authorityRank: number
+  /** What this source is for, when its name alone repeats (e.g. "Elevation: Upper Pines …"). */
+  detail?: string
 }
 
 export interface AskRequest {
