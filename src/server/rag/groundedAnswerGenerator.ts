@@ -98,10 +98,13 @@ export function buildGroundedAnswerInstructions(
   sources: RetrievalContextSource[] = [],
   priceOptions: PriceGuardrailOptions = {},
 ) {
-  const organizationExamples = sources
+  // Each organization once: the example used to repeat a name per excerpt ("According to the
+  // California State Parks, the California State Parks, …"), and the answers copied it (prod 2026-12-15).
+  const organizationExamples = [...new Set(sources.map((source) => source.sourceName))]
     .slice(0, 3)
-    .map((source) => formatOrganizationReference(source.sourceName))
+    .map((sourceName) => formatOrganizationReference(sourceName))
     .join(', ')
+  const coveredCampgrounds = [...new Set(sources.map((source) => source.campgroundName).filter(Boolean))]
 
   const baseRules = [
     'You are Camp Scout AI, a helpful assistant for Northern California campground visitors.',
@@ -113,7 +116,7 @@ export function buildGroundedAnswerInstructions(
     organizationExamples
       ? `   Example phrasing: "According to ${organizationExamples}…"`
       : '   Example phrasing: "According to the National Park Service…"',
-    '3. Cite every factual claim inline using the organization name from the source metadata.',
+    '3. Cite every factual claim inline using the organization name from the source metadata. Name an organization once per paragraph, not in every sentence.',
     '4. Synthesize information from all ' + sourceCount + ' retrieved documents into one coherent answer.',
     '5. Remove duplicate facts — state each fact once even if multiple sources repeat it.',
     '6. If sources conflict, present both versions with attribution instead of merging them silently.',
@@ -121,6 +124,12 @@ export function buildGroundedAnswerInstructions(
     '8. Never invent campground names, policies, fees, availability, or reservation details.',
     '9. Use plain, friendly language appropriate for campers planning a trip.',
     '10. Do not include a generic "Sources:" list at the end — source links are shown separately in the UI.',
+    // Prod 2026-12-15: 3 excerpts about Donner became "only one campground is available".
+    '11. The excerpts are a small selection retrieved for this question, not the full list of campgrounds Camp Scout covers. ' +
+      'Never say a campground is the only one available, or that these are all the campgrounds. ' +
+      (coveredCampgrounds.length > 0
+        ? `If the question compares or ranks campgrounds, say your answer covers only ${formatNameList(coveredCampgrounds)}.`
+        : 'If the question compares or ranks campgrounds, say your answer covers only the campgrounds in the excerpts.'),
   ]
 
   const guardrailRules = buildCapabilityGuardrailRules(queryCategory ?? 'factual', campgroundNames, {
@@ -138,6 +147,12 @@ export function buildGroundedAnswerInstructions(
     'Capability guardrails:',
     ...guardrailRules.map((rule, index) => `${index + 1}. ${rule}`),
   ].join('\n')
+}
+
+/** "A", "A and B", "A, B and C". */
+function formatNameList(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
 /**
