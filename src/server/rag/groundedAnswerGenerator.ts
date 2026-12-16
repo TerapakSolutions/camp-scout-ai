@@ -28,6 +28,7 @@ import {
 } from '../../data/knowledge/campgroundPricing.js'
 import { getQueryIntent } from '../../data/knowledge/queryTokens.js'
 import {
+  CAMPGROUND_ELEVATIONS,
   buildElevationGuardrailRules,
   buildVerifiedElevationPromptSection,
   isElevationQuestion,
@@ -44,6 +45,7 @@ import {
   buildSupportingEvidence,
   calculateAnswerConfidence,
   deduplicateSourcesByUrl,
+  getSourceAuthorityRank,
   stripGenericSourcesBlock,
   transformSourceReferences,
 } from './answerTrust.js'
@@ -350,7 +352,19 @@ export async function generateGroundedAnswer({
   })
 
   const citations = context.sources.map(toGroundedAnswerCitation)
-  const uniqueSources = deduplicateSourcesByUrl(context.sources)
+  // Elevation answers cite the elevation table's sources too (owner's screenshot, 2026-12-16): list
+  // them after the retrieved pages, each with the campground it is for. A URL already listed as a
+  // retrieved page (Donner's) stays listed once, as that page.
+  const listedUrls = new Set(deduplicateSourcesByUrl(context.sources).map((source) => source.sourceUrl))
+  const elevationSources = verifiedSection
+    ? CAMPGROUND_ELEVATIONS.filter((entry) => !listedUrls.has(entry.sourceUrl)).map((entry) => ({
+      sourceName: entry.sourceName,
+      sourceUrl: entry.sourceUrl,
+      authorityRank: getSourceAuthorityRank(entry.sourceName),
+      detail: `Elevation: ${entry.campgroundName}`,
+    }))
+    : []
+  const uniqueSources = [...deduplicateSourcesByUrl(context.sources), ...elevationSources]
   const evidence = buildSupportingEvidence(relevantResults)
   const confidence = calculateAnswerConfidence(
     relevantResults.map((result) => result.relevanceScore),

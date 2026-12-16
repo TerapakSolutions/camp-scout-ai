@@ -169,7 +169,10 @@ function SourceList({ sources }) {
             key={source.sourceUrl}
             className="flex items-center justify-between gap-3 rounded-lg border border-gray-100 bg-gray-50 px-4 py-3 text-sm"
           >
-            <span className="font-medium text-gray-900">{source.sourceName}</span>
+            <span className="min-w-0">
+              <span className="block font-medium text-gray-900">{source.sourceName}</span>
+              {source.detail && <span className="block text-xs text-gray-500">{source.detail}</span>}
+            </span>
             <a
               href={source.sourceUrl}
               target="_blank"
