@@ -33,6 +33,7 @@ const { getDb } = require('../src/server/db/index.ts')
 const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 const { checkLimitSettingsAtStartup } = require('../src/server/api/requestGuardrails.ts')
 const { checkAiLimitSettingsAtStartup } = require('../src/server/ai/aiLimitSettingsAtStartup.ts')
+const { runStartupStep } = require('../src/server/startupStep.ts')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const STATIC_ROOT = join(__dirname, '../dist')
@@ -175,10 +176,11 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Camp Scout AI listening on http://0.0.0.0:${PORT}`)
 
   // A request limit setting that is ignored or capped shows in the startup logs, not on the first
-  // request that reads it.
-  checkLimitSettingsAtStartup()
-  // The same for the settings that bound AI spend (budgets, cost cap, token and rate limits).
-  checkAiLimitSettingsAtStartup()
+  // request that reads it. The same for the settings that bound AI spend (budgets, cost cap, token
+  // and rate limits). Each check is guarded: if one ever throws, it is logged and the server and
+  // watcher still start.
+  runStartupStep('request limit settings', () => checkLimitSettingsAtStartup())
+  runStartupStep('AI spend limit settings', () => checkAiLimitSettingsAtStartup())
 
   // Tell the owner when a booking site refuses us. Unconfigured, a refusal is only logged.
   if (pushoverConfigured()) {
