@@ -98,15 +98,14 @@ describe('the verified elevation section', () => {
     }
   })
 
-  it('says how many of the campgrounds publish an elevation, and names the rest without claiming none exists', () => {
-    expect(section).toContain('No verified elevation on file for: ')
+  // Since the context-budget fix, the rest are counted, not named (see elevationContextBudget.test.js).
+  it('says how many of the campgrounds publish an elevation, without claiming the rest have none', () => {
+    expect(section).toContain('has no verified elevation on file')
     expect(section).not.toMatch(/No official elevation published/)
     expect(section).toContain(`${CAMPGROUND_ELEVATIONS.length} of ${campgrounds.length} campgrounds`)
-    const missing = campgrounds.filter((c) => !CAMPGROUND_ELEVATIONS.some((e) => e.campgroundId === c.id))
-    for (const c of missing) expect(section).toContain(c.name)
   })
 
-  it('goes before the documents, so a cut context keeps it', () => {
+  it('goes before the documents, and a cut context keeps it', () => {
     const context = buildRetrievalContext({
       question: 'q',
       results: [{ document: { id: 'd', title: 'T', documentType: 'description', content: 'x '.repeat(5000) }, sourceName: 'S', sourceUrl: 'https://e', campgroundName: 'C', relevanceScore: 1 }],
