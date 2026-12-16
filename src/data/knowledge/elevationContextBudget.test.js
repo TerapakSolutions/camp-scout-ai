@@ -16,6 +16,13 @@ const stub = () => {
   return { sent, provider: { name: 'fake', generateAnswer: async (r) => { Object.assign(sent, r); return { text: 'stub', model: 'stub' } } } }
 }
 const sourceBlocks = (input) => (input.match(/### Source \d+:/g) || []).length
+// What the same pipeline sends with no provider cut: its last 80 characters must survive the client.
+let retrievedTail = ''
+beforeAll(async () => {
+  const s = stub()
+  await generateGroundedAnswer({ question: 'need the highest elevation campground you have.', campgroundId: '', answerProvider: s.provider })
+  retrievedTail = s.sent.input.trim().slice(-80)
+})
 
 describe('the documents keep their full budget on an elevation question', () => {
   it("keeps all 3 retrieved documents for the owner's question", async () => {
@@ -91,5 +98,31 @@ describe('a question about one campground', () => {
     expect(sent.input).toContain('Upper Pines Campground (Yosemite NP) — 4,000 ft (campground elevation)')
     expect(sourceBlocks(sent.input)).toBeGreaterThan(0)
     expect(sent.input).toMatch(/### Source 1: [^\n]*Upper Pines/)
+  })
+})
+
+describe('through the real Gemini client (prod runs Gemini)', () => {
+  // The client cuts its input to OPENAI_MAX_CONTEXT_TOKENS again before sending. Without room for
+  // the verified section there, the documents' tail is cut a second time.
+  it("sends the section and all 3 documents of the owner's question to Vertex", async () => {
+    const fixture = JSON.parse(
+      require('fs').readFileSync(require('path').join(__dirname, '../../server/openai/__fixtures__/vertex-generateContent-gemini.json'), 'utf8'),
+    )
+    const fetchImpl = jest.fn().mockResolvedValue({ ok: true, status: 200, json: jest.fn().mockResolvedValue(fixture) })
+    const { createGeminiAnswerProvider } = require('../../server/openai/geminiVertexClient.js')
+    const provider = createGeminiAnswerProvider({
+      project: 'example-project',
+      location: 'global',
+      credentialsJson: JSON.stringify({ type: 'service_account', client_email: 'x@example-project.iam.gserviceaccount.com', private_key: 'not-a-real-key' }),
+      fetchImpl,
+      getAccessToken: jest.fn().mockResolvedValue('ya29.fake'),
+    })
+
+    await generateGroundedAnswer({ question: 'need the highest elevation campground you have.', campgroundId: '', answerProvider: provider })
+
+    const sentText = JSON.parse(fetchImpl.mock.calls[0][1].body).contents[0].parts[0].text
+    expect(sentText).toContain('Verified campground elevations')
+    expect(sourceBlocks(sentText)).toBe(3)
+    expect(sentText.endsWith(retrievedTail)).toBe(true)
   })
 })

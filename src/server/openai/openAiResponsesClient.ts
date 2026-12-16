@@ -152,7 +152,7 @@ export function createOpenAiAnswerProvider(options: OpenAiAnswerProviderOptions 
         : defaultModel
 
       const maxOutputTokens = resolveMaxOutputTokens(request?.maxOutputTokens, defaultMaxOutputTokens)
-      const maxContextTokens = resolveMaxContextTokens()
+      const maxContextTokens = resolveMaxContextTokens() + Math.max(0, request?.extraContextTokens ?? 0)
       const cappedInput = truncateTextToTokenBudget(rawInput, maxContextTokens)
       const input = cappedInput.text
 

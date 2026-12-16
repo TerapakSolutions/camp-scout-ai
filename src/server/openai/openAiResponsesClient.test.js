@@ -214,6 +214,20 @@ describe('createOpenAiAnswerProvider', () => {
     expect(requestBody.input.endsWith('…')).toBe(true)
   })
 
+  it('allows extraContextTokens beyond the budget, for a section the caller put outside it', async () => {
+    const send = async (extraContextTokens) => {
+      const fetchImpl = jest.fn().mockResolvedValue(createMockFetchResponse({ output_text: 'ok' }))
+      const provider = createOpenAiAnswerProvider({ apiKey: 'test-key', fetchImpl, defaultMaxOutputTokens: 800 })
+      await provider.generateAnswer({ input: 'word '.repeat(5000), extraContextTokens })
+      return JSON.parse(fetchImpl.mock.calls[0][1].body).input.length
+    }
+
+    const plain = await send(undefined)
+    expect(await send(0)).toBe(plain)
+    expect(await send(-50)).toBe(plain)
+    expect(await send(200)).toBeGreaterThanOrEqual(plain + 200 * 4 - 10)
+  })
+
   it('preserves insufficient_quota details from OpenAI HTTP errors', async () => {
     const fetchImpl = jest.fn().mockResolvedValue(createMockFetchResponse(
       { error: { message: 'You exceeded your current quota.', code: 'insufficient_quota' } },

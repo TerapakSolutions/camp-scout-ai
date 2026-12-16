@@ -11,6 +11,11 @@ export interface AnswerGenerationRequest {
   input: string
   model?: string
   maxOutputTokens?: number
+  /**
+   * Tokens the caller placed outside the document budget (the verified elevation section). The
+   * client's own cut allows the budget plus this, so it does not cut the documents a second time.
+   */
+  extraContextTokens?: number
 }
 
 export interface AnswerGenerationResult {

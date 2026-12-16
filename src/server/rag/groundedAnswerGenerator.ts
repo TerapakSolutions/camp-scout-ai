@@ -36,6 +36,7 @@ import { createAnswerProvider } from '../openai/createAnswerProvider.js'
 import { DEFAULT_MAX_OUTPUT_TOKENS } from '../openai/answerProvider.js'
 import { logOpenAiDiagnostic } from '../openai/logOpenAiDiagnostic.js'
 import {
+  estimateTokenCount,
   resolveMaxContextTokens,
   resolveMaxOutputTokens,
 } from '../openai/promptLimits.js'
@@ -306,12 +307,13 @@ export async function generateGroundedAnswer({
     ? buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrounds)
     : ''
 
+  const verifiedSection = elevationQuestion ? buildVerifiedElevationPromptSection() : ''
   const context = buildRetrievalContext({
     question: trimmedQuestion,
     results: relevantResults,
     maxContextTokens,
     pricingSection,
-    verifiedSection: elevationQuestion ? buildVerifiedElevationPromptSection() : '',
+    verifiedSection,
   })
 
   const providerInstance = answerProvider ?? createAnswerProvider({
@@ -343,6 +345,8 @@ export async function generateGroundedAnswer({
     ),
     input: context.promptContext,
     maxOutputTokens: resolvedMaxOutputTokens,
+    // The section sits outside the document budget; +2 for the blank lines around it.
+    extraContextTokens: verifiedSection ? estimateTokenCount(verifiedSection) + 2 : 0,
   })
 
   const citations = context.sources.map(toGroundedAnswerCitation)
