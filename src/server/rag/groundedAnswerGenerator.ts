@@ -28,10 +28,10 @@ import {
 } from '../../data/knowledge/campgroundPricing.js'
 import { getQueryIntent } from '../../data/knowledge/queryTokens.js'
 import {
-  CAMPGROUND_ELEVATIONS,
   buildElevationGuardrailRules,
   buildVerifiedElevationPromptSection,
   isElevationQuestion,
+  selectElevationEntries,
 } from '../../data/knowledge/campgroundElevation.js'
 import { createAnswerProvider } from '../openai/createAnswerProvider.js'
 import { DEFAULT_MAX_OUTPUT_TOKENS } from '../openai/answerProvider.js'
@@ -309,7 +309,7 @@ export async function generateGroundedAnswer({
     ? buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrounds)
     : ''
 
-  const verifiedSection = elevationQuestion ? buildVerifiedElevationPromptSection() : ''
+  const verifiedSection = elevationQuestion ? buildVerifiedElevationPromptSection(campgroundId) : ''
   const context = buildRetrievalContext({
     question: trimmedQuestion,
     results: relevantResults,
@@ -355,16 +355,17 @@ export async function generateGroundedAnswer({
   // Elevation answers cite the elevation table's sources too (owner's screenshot, 2026-12-16): list
   // them after the retrieved pages, each with the campground it is for. A URL already listed as a
   // retrieved page (Donner's) stays listed once, as that page.
-  const listedUrls = new Set(deduplicateSourcesByUrl(context.sources).map((source) => source.sourceUrl))
+  const retrievedSources = deduplicateSourcesByUrl(context.sources)
+  const listedUrls = new Set(retrievedSources.map((source) => source.sourceUrl))
   const elevationSources = verifiedSection
-    ? CAMPGROUND_ELEVATIONS.filter((entry) => !listedUrls.has(entry.sourceUrl)).map((entry) => ({
+    ? selectElevationEntries(campgroundId).filter((entry) => !listedUrls.has(entry.sourceUrl)).map((entry) => ({
       sourceName: entry.sourceName,
       sourceUrl: entry.sourceUrl,
       authorityRank: getSourceAuthorityRank(entry.sourceName),
       detail: `Elevation: ${entry.campgroundName}`,
     }))
     : []
-  const uniqueSources = [...deduplicateSourcesByUrl(context.sources), ...elevationSources]
+  const uniqueSources = [...retrievedSources, ...elevationSources]
   const evidence = buildSupportingEvidence(relevantResults)
   const confidence = calculateAnswerConfidence(
     relevantResults.map((result) => result.relevanceScore),

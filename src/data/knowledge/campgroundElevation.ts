@@ -85,12 +85,27 @@ export const CAMPGROUND_ELEVATIONS: CampgroundElevation[] = [
 ]
 
 // "highest/lowest campground" must be adjacent ("highest rated campground" is not about elevation),
-// and not followed by a price or rating word ("lowest campground fee").
+// and not followed by a price or rating word ("lowest campground fee"). "elevation gain/change/loss"
+// is a trail's climb, not a campground's elevation.
 const ELEVATION_WORDS =
-  /\b(elevations?|altitudes?|above sea level|how high is|feet up|(highest|lowest) (campgrounds?|campsites?)(?!\s+(fees?|prices?|costs?|rates?|ratings?)\b))\b/i
+  /\b(elevations?(?!\s+(gains?|changes?|loss|profile)\b)|altitudes?|above sea level|feet up|(highest|lowest) (campgrounds?|campsites?)(?!\s+(fees?|prices?|costs?|rates?|ratings?)\b))\b/i
+// "how high (up) is/are X" is about elevation unless X is a condition or a price (Tier 1 on #134:
+// "how high is the fire danger").
+const HOW_HIGH = /\bhow high (?:up )?(?:is|are)\b(?!\s+(?:the |a |an )?(?:fire|danger|risk|river|water|creek|stream|lake level|prices?|fees?|costs?|rates?|chances?|odds|winds?|surf|tides?|snow|snowpack|demand|crowds?|bugs?|mosquito(?:e?s)?|temperatures?|temps?|humidity|uv|smoke|aqi|air quality)\b)/i
 
 export function isElevationQuestion(question: string): boolean {
-  return ELEVATION_WORDS.test(question)
+  return ELEVATION_WORDS.test(question) || HOW_HIGH.test(question)
+}
+
+/**
+ * The entries an answer gets: all of them, or only the selected campground's (Tier 1 on #135: a
+ * question about one campground listed every campground's elevation source).
+ */
+export function selectElevationEntries(campgroundId = ''): CampgroundElevation[] {
+  if (!campgroundId || !campgrounds.some((campground) => campground.id === campgroundId)) {
+    return CAMPGROUND_ELEVATIONS
+  }
+  return CAMPGROUND_ELEVATIONS.filter((entry) => entry.campgroundId === campgroundId)
 }
 
 const feet = (n: number) => `${n.toLocaleString('en-US')} ft`
@@ -100,7 +115,15 @@ const KIND_LABEL = { campground: 'campground elevation', park: "the park's eleva
  * Compact on purpose (Tier 1 on #133): the section has its own room in the context, outside the
  * document budget, so it must stay small. The quotes stay in this file as the record.
  */
-export function buildVerifiedElevationPromptSection(): string {
+export function buildVerifiedElevationPromptSection(campgroundId = ''): string {
+  const selected = campgrounds.find((campground) => campground.id === campgroundId)
+  if (selected) {
+    const [entry] = selectElevationEntries(campgroundId)
+    return entry
+      ? `Verified campground elevations (official source) for the selected campground:\n1. ${entry.campgroundName} — ${feet(entry.elevationFt)} (${KIND_LABEL[entry.kind]}) — ${entry.sourceName}`
+      : `Verified campground elevations: No verified elevation on file for ${selected.name}.`
+  }
+
   const ranked = [...CAMPGROUND_ELEVATIONS].sort((a, b) => b.elevationFt - a.elevationFt)
   const missing = campgrounds.length - ranked.length
 
