@@ -49,6 +49,40 @@ function extractMatchingSentence(content, pattern) {
 }
 
 /**
+ * The matches of the first campground where one document says yes and a different one says no.
+ * @template {{ citationId: string, campgroundId: string, polarity: 'positive' | 'negative' }} M
+ * @param {M[]} matches
+ * @returns {M[] | null}
+ */
+function findConflictingMatches(matches) {
+  const byCampground = new Map()
+  for (const match of matches) {
+    const group = byCampground.get(match.campgroundId) ?? []
+    group.push(match)
+    byCampground.set(match.campgroundId, group)
+  }
+
+  for (const group of byCampground.values()) {
+    const positives = group.filter((match) => match.polarity === 'positive')
+    const negatives = group.filter((match) => match.polarity === 'negative')
+    const involved = new Set()
+    for (const positive of positives) {
+      for (const negative of negatives) {
+        if (positive.citationId !== negative.citationId) {
+          involved.add(positive)
+          involved.add(negative)
+        }
+      }
+    }
+    if (involved.size > 0) {
+      return group.filter((match) => involved.has(match))
+    }
+  }
+
+  return null
+}
+
+/**
  * Detects contradictions across retrieved documents for known policy topics.
  * @param {import('../../data/knowledge/knowledgeRetrieval.js').RetrievalResult[]} results
  * @returns {ContradictionWarning | null}
@@ -59,7 +93,7 @@ export function detectContradictions(results) {
   }
 
   for (const rule of CONTRADICTION_RULES) {
-    /** @type {Array<{ sourceName: string, sourceUrl: string, statement: string, citationId: string, polarity: 'positive' | 'negative' }>} */
+    /** @type {Array<{ sourceName: string, sourceUrl: string, statement: string, citationId: string, campgroundId: string, polarity: 'positive' | 'negative' }>} */
     const matches = []
 
     for (const result of results) {
@@ -73,6 +107,7 @@ export function detectContradictions(results) {
           sourceUrl: result.sourceUrl,
           statement: positiveStatement,
           citationId: result.document.id,
+          campgroundId: result.document.campgroundId ?? '',
           polarity: 'positive',
         })
       }
@@ -83,17 +118,20 @@ export function detectContradictions(results) {
           sourceUrl: result.sourceUrl,
           statement: negativeStatement,
           citationId: result.document.id,
+          campgroundId: result.document.campgroundId ?? '',
           polarity: 'negative',
         })
       }
     }
 
-    const positiveMatches = matches.filter((match) => match.polarity === 'positive')
-    const negativeMatches = matches.filter((match) => match.polarity === 'negative')
+    // A conflict needs two DIFFERENT documents about the SAME campground. One document that allows
+    // dogs and then limits where they may go is one scoped rule (prod 2026-12-15, Donner's rules
+    // page); two campgrounds with different rules are two policies.
+    const conflicting = findConflictingMatches(matches)
 
-    if (positiveMatches.length > 0 && negativeMatches.length > 0) {
+    if (conflicting) {
       const uniqueSources = new Map()
-      for (const match of [...positiveMatches, ...negativeMatches]) {
+      for (const match of conflicting) {
         uniqueSources.set(match.citationId, {
           sourceName: match.sourceName,
           sourceUrl: match.sourceUrl,
