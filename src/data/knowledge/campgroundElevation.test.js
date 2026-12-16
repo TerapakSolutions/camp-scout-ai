@@ -132,6 +132,8 @@ describe("the owner's question, through the real answer pipeline", () => {
     expect(sent.input).toContain("Donner Memorial State Park Campground — 6,000 ft (the park's elevation)")
     expect(sent.input).toContain('5 of 23 campgrounds publish one')
     expect(sent.instructions).toMatch(/use ONLY the elevations in the verified campground elevations section/)
+    // Pinned here since trail questions left the elevation path: mixed questions still need it.
+    expect(sent.instructions).toMatch(/Trail climbs, park ranges and peaks stated in the excerpts may be cited as stated/)
     // Rule 11 used to name only the retrieved excerpts (all Donner) as what a ranking covers,
     // contradicting the elevation section's 5 campgrounds.
     expect(sent.instructions).not.toMatch(/covers only Donner/)
