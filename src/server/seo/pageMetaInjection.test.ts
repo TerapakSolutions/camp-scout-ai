@@ -39,7 +39,7 @@ describe('injectPageMeta', () => {
   it('adds an absolute canonical and the JSON-LD inside the head, safe from </script>', () => {
     const head = html.slice(0, html.indexOf('</head>'))
     expect(head).toContain('<link rel="canonical" href="https://campscout.terapak.com/campgrounds/a" />')
-    expect(head).toContain('<script type="application/ld+json" data-ssr>')
+    expect(head).toContain('<script type="application/ld+json">')
     expect(head).not.toContain('</script><b>')
     expect(head).toContain('\\u003c/script>')
   })
@@ -90,13 +90,6 @@ describe('against the real index.html', () => {
     expect(html).toContain('<meta name="description" content="Camp &lt;A&gt; description" />')
     expect(html).not.toContain('browse real Northern California campgrounds from official park sources')
     expect(html).toContain('<div id="root"><main><h1>')
-  })
-})
-
-/** Tier 1 follow-up on #137: the server's JSON-LD is marked so the client can drop it on navigation. */
-describe('server-injected structured data', () => {
-  it('is marked data-ssr', () => {
-    expect(injectPageMeta(SHELL, '/campgrounds/a', MANIFEST)).toContain('<script type="application/ld+json" data-ssr>')
   })
 })
 

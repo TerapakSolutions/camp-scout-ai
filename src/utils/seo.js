@@ -43,9 +43,6 @@ function upsertCanonical(href) {
  *   unless `noindex` is set.
  */
 export function applyPageSeo({ title, description = DEFAULT_DESCRIPTION, path, noindex = false }) {
-  // The server's JSON-LD (src/server/seo/pageMetaInjection.ts) describes the page that was LOADED.
-  // After a client-side navigation it would describe the wrong page, so it goes.
-  document.head.querySelectorAll('script[type="application/ld+json"][data-ssr]').forEach((el) => el.remove())
   document.title = title
   upsertMeta('description', description)
 

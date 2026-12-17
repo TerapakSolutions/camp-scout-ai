@@ -58,8 +58,11 @@ export function normalizePathname(rawUrl: string): string {
 function jsonLdScripts(blocks: unknown[]): string {
   // `<` is escaped so content can never close the script tag early.
   return blocks
-    // `data-ssr` lets `applyPageSeo` drop these after a client-side navigation (they describe this page).
-    .map((b) => `  <script type="application/ld+json" data-ssr>${JSON.stringify(b).replace(/</g, '\\u003c')}</script>\n`)
+    // ⚠️ Not removed on client navigation, deliberately: every page calls applyPageSeo on MOUNT, so a
+    // cleanup there also strips them on the first load, from the rendered DOM Google indexes
+    // (src/utils/seo.test.js). After an in-app navigation the loaded page's block stays; crawlers
+    // load each URL directly and never see that.
+    .map((b) => `  <script type="application/ld+json">${JSON.stringify(b).replace(/</g, '\\u003c')}</script>\n`)
     .join('')
 }
 
