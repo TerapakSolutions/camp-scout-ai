@@ -34,7 +34,8 @@ describe('generate-sitemap.mjs', () => {
 
     expect(sitemap).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>/)
     expect(sitemap).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
-    expect(sitemap).toContain('<loc>https://campscout.terapak.com/</loc>')
+    // `/` 301s to /campgrounds (Epic TB.2b): a redirecting URL does not belong in a sitemap.
+    expect(sitemap).not.toContain('<loc>https://campscout.terapak.com/</loc>')
     expect(sitemap).toContain('<loc>https://campscout.terapak.com/campgrounds</loc>')
     expect(sitemap).not.toContain('/retrieval')
     expect(sitemap).toContain('<loc>https://campscout.terapak.com/support</loc>')

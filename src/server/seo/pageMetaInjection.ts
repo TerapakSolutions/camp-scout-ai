@@ -58,6 +58,10 @@ export function normalizePathname(rawUrl: string): string {
 function jsonLdScripts(blocks: unknown[]): string {
   // `<` is escaped so content can never close the script tag early.
   return blocks
+    // ⚠️ Not removed on client navigation, deliberately: every page calls applyPageSeo on MOUNT, so a
+    // cleanup there also strips them on the first load, from the rendered DOM Google indexes
+    // (src/utils/seo.test.js). After an in-app navigation the loaded page's block stays; crawlers
+    // load each URL directly and never see that.
     .map((b) => `  <script type="application/ld+json">${JSON.stringify(b).replace(/</g, '\\u003c')}</script>\n`)
     .join('')
 }
@@ -82,4 +86,38 @@ export function injectPageMeta(html: string, rawUrl: string, manifest: PageManif
   out = out.replace(/<\/head>/i, () => `${head}</head>`)
   const fragment = `<main><h1>${escapeHtml(page.h1)}</h1>${page.intro ? `<p>${escapeHtml(page.intro)}</p>` : ''}</main>`
   return out.replace('<div id="root"></div>', () => `<div id="root">${fragment}</div>`)
+}
+
+/**
+ * Epic TB.2b (Steve, 2026-12-17): `/` 301s to /campgrounds, with its query. Until now `/` was the
+ * sitemap's top URL but served an empty shell that JavaScript redirected; a crawler got "index this"
+ * and "go elsewhere" for the same URL. Returns the Location, or null when the request is not for `/`.
+ */
+export function rootRedirectLocation(method: string | undefined, rawUrl: string | undefined): string | null {
+  if (method !== 'GET' && method !== 'HEAD') return null
+  const url = rawUrl || '/'
+  const queryStart = url.indexOf('?')
+  const pathname = queryStart === -1 ? url : url.slice(0, queryStart)
+  if (pathname !== '/') return null
+  return `/campgrounds${queryStart === -1 ? '' : url.slice(queryStart)}`
+}
+
+/** Bounded so a later real home page at `/` can reach returning visitors (Tier 2 on #138). */
+export const ROOT_REDIRECT_CACHE_CONTROL = 'public, max-age=3600'
+
+interface RedirectResponse {
+  statusCode: number
+  setHeader(name: string, value: string): unknown
+  end(): unknown
+}
+
+/** Answers `/` with the 301 and returns true; returns false for every other request. */
+export function sendRootRedirect(req: { method?: string; url?: string }, res: RedirectResponse): boolean {
+  const location = rootRedirectLocation(req.method, req.url)
+  if (!location) return false
+  res.statusCode = 301
+  res.setHeader('Location', location)
+  res.setHeader('Cache-Control', ROOT_REDIRECT_CACHE_CONTROL)
+  res.end()
+  return true
 }
