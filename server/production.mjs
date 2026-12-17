@@ -34,7 +34,7 @@ const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 const { checkLimitSettingsAtStartup } = require('../src/server/api/requestGuardrails.ts')
 const { checkAiLimitSettingsAtStartup } = require('../src/server/ai/aiLimitSettingsAtStartup.ts')
 const { runStartupStep } = require('../src/server/startupStep.ts')
-const { injectPageMeta, loadPageManifest } = require('../src/server/seo/pageMetaInjection.ts')
+const { injectPageMeta, loadPageManifest, rootRedirectLocation } = require('../src/server/seo/pageMetaInjection.ts')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const STATIC_ROOT = join(__dirname, '../dist')
@@ -99,17 +99,23 @@ function sendStaticFile(res, filePath) {
  */
 let spaIndex = null
 
+/** Read once. Called at startup too, so a missing manifest shows in the deploy logs. @param {string} indexPath */
+function loadSpaIndex(indexPath) {
+  if (!spaIndex) {
+    const manifest = loadPageManifest(STATIC_ROOT)
+    if (!manifest) console.warn('[seo] dist/page-meta.json missing or unreadable; serving the plain SPA shell')
+    spaIndex = { html: readFileSync(indexPath, 'utf8'), manifest }
+  }
+  return spaIndex
+}
+
 /**
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {string} indexPath
  */
 function sendSpaIndex(req, res, indexPath) {
-  if (!spaIndex) {
-    const manifest = loadPageManifest(STATIC_ROOT)
-    if (!manifest) console.warn('[seo] dist/page-meta.json missing or unreadable; serving the plain SPA shell')
-    spaIndex = { html: readFileSync(indexPath, 'utf8'), manifest }
-  }
+  loadSpaIndex(indexPath)
   res.statusCode = 200
   res.setHeader('Content-Type', MIME_TYPES['.html'])
   res.end(injectPageMeta(spaIndex.html, req.url ?? '/', spaIndex.manifest))
@@ -164,6 +170,15 @@ function runApiMiddleware(req, res) {
 const server = createServer(async (req, res) => {
   setSecurityHeaders(res)
 
+  // `/` → /campgrounds, 301 (Epic TB.2b). Before any route, so a crawler never gets the shell for `/`.
+  const rootRedirect = rootRedirectLocation(req.method, req.url)
+  if (rootRedirect) {
+    res.statusCode = 301
+    res.setHeader('Location', rootRedirect)
+    res.end()
+    return
+  }
+
   // Auth routes: /auth/google, /auth/google/callback, /auth/logout, /auth/me.
   if (await handleAuthRoutes(req, res)) {
     return
@@ -207,6 +222,11 @@ server.listen(PORT, '0.0.0.0', () => {
   // watcher still start.
   runStartupStep('request limit settings', () => checkLimitSettingsAtStartup())
   runStartupStep('AI spend limit settings', () => checkAiLimitSettingsAtStartup())
+  // The SPA shell and dist/page-meta.json: a missing manifest warns here, in the deploy logs.
+  runStartupStep('SPA shell and page meta', () => {
+    const indexPath = join(STATIC_ROOT, 'index.html')
+    if (existsSync(indexPath)) loadSpaIndex(indexPath)
+  })
 
   // Tell the owner when a booking site refuses us. Unconfigured, a refusal is only logged.
   if (pushoverConfigured()) {

@@ -23,8 +23,8 @@ const siteOrigin = resolveSiteOrigin({
 
 /** @type {import('./sitemapUtils.mjs').SitemapEntry[]} */
 const staticEntries = [
-  { pathname: '/', changefreq: 'weekly', priority: 1.0 },
-  { pathname: '/campgrounds', changefreq: 'daily', priority: 0.9 },
+  // `/` 301s to /campgrounds (Epic TB.2b): a redirecting URL does not belong in a sitemap.
+  { pathname: '/campgrounds', changefreq: 'daily', priority: 1.0 },
   { pathname: '/support', changefreq: 'monthly', priority: 0.7 },
 ]
 

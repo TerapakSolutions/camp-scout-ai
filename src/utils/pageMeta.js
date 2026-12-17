@@ -28,8 +28,6 @@ const TERAPAK_ORGANIZATION = {
 
 export const WEBSITE_ID = `${SITE_ORIGIN}/#website`
 
-export const HOME_SEO = { title: SITE_NAME, description: DEFAULT_DESCRIPTION, path: '/' }
-
 export const CAMPGROUNDS_SEO = {
   title: `Browse Northern California Campgrounds — ${SITE_NAME}`,
   description:
@@ -107,15 +105,12 @@ function campgroundJsonLd(campground) {
   return block
 }
 
-/**
- * @param {{ title: string, description: string, path: string }} seo @param {string} h1 @param {string} intro
- * @param {object[]} jsonLd @param {{ canonical?: boolean }} [options]
- */
-function entry(seo, h1, intro, jsonLd, { canonical = true } = {}) {
+/** @param {{ title: string, description: string, path: string }} seo @param {string} h1 @param {string} intro @param {object[]} jsonLd */
+function entry(seo, h1, intro, jsonLd) {
   return {
     title: seo.title,
     description: seo.description,
-    ...(canonical ? { canonical: buildCanonicalUrl(seo.path) } : {}),
+    canonical: buildCanonicalUrl(seo.path),
     h1,
     intro,
     jsonLd,
@@ -129,10 +124,9 @@ function entry(seo, h1, intro, jsonLd, { canonical = true } = {}) {
 export function buildPageManifest(campgrounds) {
   /** @type {Record<string, ReturnType<typeof entry>>} */
   const pages = {
-    // `/` client-redirects to /campgrounds (<Navigate> in AppRoutes), which sets its own canonical.
-    // A raw self-canonical here would contradict it, so `/` declares none.
-    '/': entry(HOME_SEO, SITE_NAME, DEFAULT_DESCRIPTION, homeJsonLd(), { canonical: false }),
-    '/campgrounds': entry(CAMPGROUNDS_SEO, 'Browse Campgrounds', CAMPGROUNDS_SEO.description, []),
+    // `/` 301s to /campgrounds (Epic TB.2b), so it has no entry. /campgrounds is the landing page,
+    // and carries the site-level blocks.
+    '/campgrounds': entry(CAMPGROUNDS_SEO, 'Browse Campgrounds', CAMPGROUNDS_SEO.description, homeJsonLd()),
     '/support': entry(SUPPORT_SEO, 'Support', SUPPORT_SEO.description, []),
   }
   for (const campground of campgrounds) {

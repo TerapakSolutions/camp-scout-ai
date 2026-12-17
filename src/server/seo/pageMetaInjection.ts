@@ -58,7 +58,8 @@ export function normalizePathname(rawUrl: string): string {
 function jsonLdScripts(blocks: unknown[]): string {
   // `<` is escaped so content can never close the script tag early.
   return blocks
-    .map((b) => `  <script type="application/ld+json">${JSON.stringify(b).replace(/</g, '\\u003c')}</script>\n`)
+    // `data-ssr` lets `applyPageSeo` drop these after a client-side navigation (they describe this page).
+    .map((b) => `  <script type="application/ld+json" data-ssr>${JSON.stringify(b).replace(/</g, '\\u003c')}</script>\n`)
     .join('')
 }
 
@@ -82,4 +83,18 @@ export function injectPageMeta(html: string, rawUrl: string, manifest: PageManif
   out = out.replace(/<\/head>/i, () => `${head}</head>`)
   const fragment = `<main><h1>${escapeHtml(page.h1)}</h1>${page.intro ? `<p>${escapeHtml(page.intro)}</p>` : ''}</main>`
   return out.replace('<div id="root"></div>', () => `<div id="root">${fragment}</div>`)
+}
+
+/**
+ * Epic TB.2b (Steve, 2026-12-17): `/` 301s to /campgrounds, with its query. Until now `/` was the
+ * sitemap's top URL but served an empty shell that JavaScript redirected; a crawler got "index this"
+ * and "go elsewhere" for the same URL. Returns the Location, or null when the request is not for `/`.
+ */
+export function rootRedirectLocation(method: string | undefined, rawUrl: string | undefined): string | null {
+  if (method !== 'GET' && method !== 'HEAD') return null
+  const url = rawUrl || '/'
+  const queryStart = url.indexOf('?')
+  const pathname = queryStart === -1 ? url : url.slice(0, queryStart)
+  if (pathname !== '/') return null
+  return `/campgrounds${queryStart === -1 ? '' : url.slice(queryStart)}`
 }

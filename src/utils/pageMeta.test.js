@@ -10,11 +10,10 @@ import {
   campgroundSeo,
   CAMPGROUNDS_SEO,
   SUPPORT_SEO,
-  HOME_SEO,
   buildPageManifest,
   TERAPAK_ORGANIZATION_ID,
 } from './pageMeta.js'
-import { SITE_NAME, DEFAULT_DESCRIPTION } from './seo.js'
+import { SITE_NAME } from './seo.js'
 
 const vanDamme = campgrounds.find((c) => c.id === 'van-damme-sp')
 
@@ -32,7 +31,6 @@ describe('page SEO copy (the strings the pages already used)', () => {
     expect(CAMPGROUNDS_SEO.path).toBe('/campgrounds')
     expect(CAMPGROUNDS_SEO.title).toBe(`Browse Northern California Campgrounds — ${SITE_NAME}`)
     expect(SUPPORT_SEO.title).toBe(`Support CampScout.ai — ${SITE_NAME}`)
-    expect(HOME_SEO).toEqual({ title: SITE_NAME, description: DEFAULT_DESCRIPTION, path: '/' })
   })
 })
 
@@ -41,8 +39,8 @@ describe('the build manifest', () => {
   const page = (p) => manifest.pages[p]
   const types = (p) => page(p).jsonLd.map((b) => b['@type'])
 
-  it('has an entry for every sitemap URL: /, /campgrounds, /support and every campground', () => {
-    const expected = ['/', '/campgrounds', '/support', ...campgrounds.map((c) => `/campgrounds/${c.id}`)]
+  it('has an entry for every sitemap URL: /campgrounds, /support and every campground (/ 301s)', () => {
+    const expected = ['/campgrounds', '/support', ...campgrounds.map((c) => `/campgrounds/${c.id}`)]
     expect(Object.keys(manifest.pages).sort()).toEqual(expected.sort())
   })
 
@@ -67,22 +65,17 @@ describe('the build manifest', () => {
   })
 
   /**
-   * `/` client-redirects to /campgrounds (<Navigate>), which then sets its own canonical. A raw
-   * self-canonical on `/` would contradict that, so `/` declares none.
+   * Epic TB.2b: `/` 301s to /campgrounds, which is now the site's landing page, so the site-level
+   * blocks live there. /campgrounds keeps its canonical.
    */
-  it('declares no canonical for /, which the client redirects to /campgrounds', () => {
-    expect(page('/').canonical).toBeUndefined()
-    expect(page('/').h1).toBe(SITE_NAME)
-    expect(page('/').jsonLd.length).toBe(2)
-  })
-
-  it('puts WebSite + WebApplication on the home page only, published by Terapak', () => {
-    expect(types('/').sort()).toEqual(['WebApplication', 'WebSite'])
-    const site = page('/').jsonLd.find((b) => b['@type'] === 'WebSite')
+  it('puts WebSite + WebApplication on /campgrounds only, published by Terapak', () => {
+    expect(types('/campgrounds').sort()).toEqual(['WebApplication', 'WebSite'])
+    const site = page('/campgrounds').jsonLd.find((b) => b['@type'] === 'WebSite')
     expect(site.name).toBe(SITE_NAME)
     expect(site.alternateName).toEqual(['CampScout', 'CampScout.ai'])
     expect(site.publisher['@id']).toBe(TERAPAK_ORGANIZATION_ID)
-    expect(types('/campgrounds')).not.toContain('WebSite')
+    expect(page('/campgrounds').canonical).toBe('https://campscout.terapak.com/campgrounds')
+    expect(types('/support')).not.toContain('WebSite')
     expect(types('/campgrounds/van-damme-sp')).not.toContain('WebSite')
   })
 })
