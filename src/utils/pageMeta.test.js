@@ -66,6 +66,16 @@ describe('the build manifest', () => {
     expect(JSON.stringify(manifest)).not.toMatch(/aggregateRating|"review"/)
   })
 
+  /**
+   * `/` client-redirects to /campgrounds (<Navigate>), which then sets its own canonical. A raw
+   * self-canonical on `/` would contradict that, so `/` declares none.
+   */
+  it('declares no canonical for /, which the client redirects to /campgrounds', () => {
+    expect(page('/').canonical).toBeUndefined()
+    expect(page('/').h1).toBe(SITE_NAME)
+    expect(page('/').jsonLd.length).toBe(2)
+  })
+
   it('puts WebSite + WebApplication on the home page only, published by Terapak', () => {
     expect(types('/').sort()).toEqual(['WebApplication', 'WebSite'])
     const site = page('/').jsonLd.find((b) => b['@type'] === 'WebSite')

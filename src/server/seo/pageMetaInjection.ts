@@ -20,7 +20,7 @@ export const MANIFEST_FILE = 'page-meta.json'
 export interface PageMetaEntry {
   title: string
   description: string
-  canonical: string
+  canonical?: string
   h1: string
   intro: string
   jsonLd: unknown[]
@@ -77,7 +77,8 @@ export function injectPageMeta(html: string, rawUrl: string, manifest: PageManif
     () => `<meta name="description" content="${escapeHtml(page.description)}" />`,
   )
   const head =
-    `  <link rel="canonical" href="${escapeHtml(page.canonical)}" />\n` + jsonLdScripts(page.jsonLd || [])
+    (page.canonical ? `  <link rel="canonical" href="${escapeHtml(page.canonical)}" />\n` : '') +
+    jsonLdScripts(page.jsonLd || [])
   out = out.replace(/<\/head>/i, () => `${head}</head>`)
   const fragment = `<main><h1>${escapeHtml(page.h1)}</h1>${page.intro ? `<p>${escapeHtml(page.intro)}</p>` : ''}</main>`
   return out.replace('<div id="root"></div>', () => `<div id="root">${fragment}</div>`)

@@ -107,12 +107,15 @@ function campgroundJsonLd(campground) {
   return block
 }
 
-/** @param {{ title: string, description: string, path: string }} seo @param {string} h1 @param {string} intro @param {object[]} jsonLd */
-function entry(seo, h1, intro, jsonLd) {
+/**
+ * @param {{ title: string, description: string, path: string }} seo @param {string} h1 @param {string} intro
+ * @param {object[]} jsonLd @param {{ canonical?: boolean }} [options]
+ */
+function entry(seo, h1, intro, jsonLd, { canonical = true } = {}) {
   return {
     title: seo.title,
     description: seo.description,
-    canonical: buildCanonicalUrl(seo.path),
+    ...(canonical ? { canonical: buildCanonicalUrl(seo.path) } : {}),
     h1,
     intro,
     jsonLd,
@@ -126,7 +129,9 @@ function entry(seo, h1, intro, jsonLd) {
 export function buildPageManifest(campgrounds) {
   /** @type {Record<string, ReturnType<typeof entry>>} */
   const pages = {
-    '/': entry(HOME_SEO, SITE_NAME, DEFAULT_DESCRIPTION, homeJsonLd()),
+    // `/` client-redirects to /campgrounds (<Navigate> in AppRoutes), which sets its own canonical.
+    // A raw self-canonical here would contradict it, so `/` declares none.
+    '/': entry(HOME_SEO, SITE_NAME, DEFAULT_DESCRIPTION, homeJsonLd(), { canonical: false }),
     '/campgrounds': entry(CAMPGROUNDS_SEO, 'Browse Campgrounds', CAMPGROUNDS_SEO.description, []),
     '/support': entry(SUPPORT_SEO, 'Support', SUPPORT_SEO.description, []),
   }

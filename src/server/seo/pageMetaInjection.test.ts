@@ -58,6 +58,16 @@ describe('injectPageMeta', () => {
   })
 })
 
+describe('a page that declares no canonical', () => {
+  it('gets its head tags, JSON-LD and H1, but no canonical link', () => {
+    const { canonical: _omit, ...noCanonical } = MANIFEST.pages['/campgrounds/a']
+    const html = injectPageMeta(SHELL, '/', { version: 1, pages: { '/': noCanonical } })
+    expect(html).toContain('<h1>Camp A &amp; B</h1>')
+    expect(html).toContain('application/ld+json')
+    expect(html).not.toContain('rel="canonical"')
+  })
+})
+
 describe('loadPageManifest', () => {
   it('returns null when the file is missing, instead of throwing', () => {
     expect(loadPageManifest('/nonexistent-dir-for-test')).toBeNull()
