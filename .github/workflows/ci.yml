@@ -247,11 +247,13 @@ jobs:
           done
           [ "$ok" = 1 ] || { echo "::error::staging /health/ready not 200 (last $code, body: $(cat /tmp/ready.json 2>/dev/null))"; exit 1; }
           echo "ready 200: $(cat /tmp/ready.json)"
-          for path in / /campgrounds; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$base$path")
-            [ "$code" = 200 ] || { echo "::error::staging $path returned $code"; exit 1; }
-            echo "  $path 200"
-          done
+          # `/` 301s to /campgrounds (server/production.mjs, before any route), and /campgrounds is the page.
+          root=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$base/")
+          [ "$root" = "301 $base/campgrounds" ] || { echo "::error::staging / should be '301 $base/campgrounds', got '$root'"; exit 1; }
+          echo "  / $root"
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$base/campgrounds")
+          [ "$code" = 200 ] || { echo "::error::staging /campgrounds returned $code"; exit 1; }
+          echo "  /campgrounds 200"
 
       - name: Say so if the staging deploy failed
         if: failure()
@@ -332,7 +334,8 @@ jobs:
         run: |
           want=$(grep -E '^[[:space:]]*VITE_GA_MEASUREMENT_ID[[:space:]]*=' fly.toml | sed -E 's/.*"([^"]+)".*/\1/')
           [ -n "$want" ] || { echo "no VITE_GA_MEASUREMENT_ID in fly.toml — nothing to check"; exit 0; }
-          js=$(curl -s https://campscout.terapak.com/ | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)
+          # /campgrounds, not `/`: `/` is a 301 with no body (server/production.mjs).
+          js=$(curl -s https://campscout.terapak.com/campgrounds | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)
           [ -n "$js" ] || { echo "::error::could not find the main bundle in the live HTML"; exit 1; }
           curl -s "https://campscout.terapak.com$js" | grep -q "$want" \
             && echo "GA ID $want present in $js" \

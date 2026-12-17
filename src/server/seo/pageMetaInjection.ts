@@ -101,3 +101,23 @@ export function rootRedirectLocation(method: string | undefined, rawUrl: string 
   if (pathname !== '/') return null
   return `/campgrounds${queryStart === -1 ? '' : url.slice(queryStart)}`
 }
+
+/** Bounded so a later real home page at `/` can reach returning visitors (Tier 2 on #138). */
+export const ROOT_REDIRECT_CACHE_CONTROL = 'public, max-age=3600'
+
+interface RedirectResponse {
+  statusCode: number
+  setHeader(name: string, value: string): unknown
+  end(): unknown
+}
+
+/** Answers `/` with the 301 and returns true; returns false for every other request. */
+export function sendRootRedirect(req: { method?: string; url?: string }, res: RedirectResponse): boolean {
+  const location = rootRedirectLocation(req.method, req.url)
+  if (!location) return false
+  res.statusCode = 301
+  res.setHeader('Location', location)
+  res.setHeader('Cache-Control', ROOT_REDIRECT_CACHE_CONTROL)
+  res.end()
+  return true
+}

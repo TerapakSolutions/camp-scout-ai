@@ -34,7 +34,7 @@ const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 const { checkLimitSettingsAtStartup } = require('../src/server/api/requestGuardrails.ts')
 const { checkAiLimitSettingsAtStartup } = require('../src/server/ai/aiLimitSettingsAtStartup.ts')
 const { runStartupStep } = require('../src/server/startupStep.ts')
-const { injectPageMeta, loadPageManifest, rootRedirectLocation } = require('../src/server/seo/pageMetaInjection.ts')
+const { injectPageMeta, loadPageManifest, sendRootRedirect } = require('../src/server/seo/pageMetaInjection.ts')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const STATIC_ROOT = join(__dirname, '../dist')
@@ -171,11 +171,7 @@ const server = createServer(async (req, res) => {
   setSecurityHeaders(res)
 
   // `/` → /campgrounds, 301 (Epic TB.2b). Before any route, so a crawler never gets the shell for `/`.
-  const rootRedirect = rootRedirectLocation(req.method, req.url)
-  if (rootRedirect) {
-    res.statusCode = 301
-    res.setHeader('Location', rootRedirect)
-    res.end()
+  if (sendRootRedirect(req, res)) {
     return
   }
 
