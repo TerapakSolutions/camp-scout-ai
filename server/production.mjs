@@ -4,7 +4,7 @@
  */
 
 import { createServer } from 'node:http'
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,6 +34,7 @@ const { setSecurityHeaders } = require('../src/server/securityHeaders.ts')
 const { checkLimitSettingsAtStartup } = require('../src/server/api/requestGuardrails.ts')
 const { checkAiLimitSettingsAtStartup } = require('../src/server/ai/aiLimitSettingsAtStartup.ts')
 const { runStartupStep } = require('../src/server/startupStep.ts')
+const { injectPageMeta, loadPageManifest } = require('../src/server/seo/pageMetaInjection.ts')
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const STATIC_ROOT = join(__dirname, '../dist')
@@ -91,6 +92,30 @@ function sendStaticFile(res, filePath) {
 }
 
 /**
+ * Epic TB.2 (2026-12-17): the SPA shell, with this page's own title, description, canonical,
+ * JSON-LD, H1 and intro in the raw HTML (`src/server/seo/pageMetaInjection.ts`). The shell and
+ * the manifest are read once; a missing manifest (dev, partial build) serves the plain shell.
+ * @type {{ html: string, manifest: unknown } | null}
+ */
+let spaIndex = null
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} indexPath
+ */
+function sendSpaIndex(req, res, indexPath) {
+  if (!spaIndex) {
+    const manifest = loadPageManifest(STATIC_ROOT)
+    if (!manifest) console.warn('[seo] dist/page-meta.json missing or unreadable; serving the plain SPA shell')
+    spaIndex = { html: readFileSync(indexPath, 'utf8'), manifest }
+  }
+  res.statusCode = 200
+  res.setHeader('Content-Type', MIME_TYPES['.html'])
+  res.end(injectPageMeta(spaIndex.html, req.url ?? '/', spaIndex.manifest))
+}
+
+/**
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  */
@@ -107,15 +132,16 @@ function serveStaticOrSpa(req, res) {
     return
   }
 
-  if (filePath && existsSync(filePath) && statSync(filePath).isFile()) {
+  const indexPath = join(STATIC_ROOT, 'index.html')
+
+  // `/` resolves to index.html as a file; it still needs this page's head tags (below).
+  if (filePath && filePath !== indexPath && existsSync(filePath) && statSync(filePath).isFile()) {
     sendStaticFile(res, filePath)
     return
   }
 
-  const indexPath = join(STATIC_ROOT, 'index.html')
-
   if (existsSync(indexPath)) {
-    sendStaticFile(res, indexPath)
+    sendSpaIndex(req, res, indexPath)
     return
   }
 
