@@ -1,15 +1,11 @@
 import React, { useEffect } from 'react'
 import DonationCard from '../components/DonationCard'
-import { applyPageSeo, SITE_NAME } from '../utils/seo'
+import { applyPageSeo } from '../utils/seo'
+import { SUPPORT_SEO } from '../utils/pageMeta'
 
 export default function SupportPage() {
   useEffect(() => {
-    applyPageSeo({
-      title: `Support CampScout.ai — ${SITE_NAME}`,
-      description:
-        'CampScout.ai is free for everyone. Support hosting, campground data and future improvements.',
-      path: '/support',
-    })
+    applyPageSeo(SUPPORT_SEO)
   }, [])
 
   return (

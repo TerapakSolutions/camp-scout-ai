@@ -5,8 +5,8 @@
   "private": true,
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/generate-sitemap.mjs",
-    "build:fly": "CAMP_SCOUT_BASE=/ BUILD_OUT_DIR=dist vite build && node scripts/generate-sitemap.mjs",
+    "build": "vite build && node scripts/generate-sitemap.mjs && node scripts/generate-page-meta.mjs",
+    "build:fly": "CAMP_SCOUT_BASE=/ BUILD_OUT_DIR=dist vite build && node scripts/generate-sitemap.mjs && BUILD_OUT_DIR=dist node scripts/generate-page-meta.mjs",
     "generate:sitemap": "node scripts/generate-sitemap.mjs",
     "generate:terapak-sitemap": "node scripts/generate-terapak-sitemap.mjs",
     "db:generate": "drizzle-kit generate",

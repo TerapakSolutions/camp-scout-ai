@@ -17,6 +17,7 @@ docs/assets/
 docs/index.html
 docs/sitemap.xml
 docs/robots.txt
+docs/page-meta.json
 docs/google*.html
 
 # Local dev SQLite (prod uses the Fly volume)

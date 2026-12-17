@@ -18,6 +18,7 @@ import { getKnowledgeCampgroundIds } from '../data/knowledge/documents.js'
 import { useAuth } from '../contexts/AuthContext'
 import SignInPrompt from '../components/SignInPrompt'
 import { applyPageSeo, SITE_NAME } from '../utils/seo'
+import { campgroundSeo, CAMPGROUND_NOTES_FALLBACK } from '../utils/pageMeta'
 
 import type { Citation, UniqueSourceReference, AnswerConfidenceLevel, SummarySectionContent } from '../shared/types/api.js'
 import type { KnowledgeSnapshot } from '../server/rag/knowledgeSnapshot.js'
@@ -176,11 +177,7 @@ export default function CampgroundDetailPage() {
   // Per-page head tags. An unknown id is noindex (also while still resolving).
   useEffect(() => {
     if (campground) {
-      applyPageSeo({
-        title: `${campground.name}, ${campground.region} — ${SITE_NAME}`,
-        description: `${campground.name} in ${campground.region}: amenities, rules, dog policy and official reservation links.`,
-        path: `/campgrounds/${campground.id}`,
-      })
+      applyPageSeo(campgroundSeo(campground))
     } else {
       applyPageSeo({ title: `Campground not found — ${SITE_NAME}`, noindex: true })
     }
@@ -282,7 +279,7 @@ export default function CampgroundDetailPage() {
       <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-4">
         <h3 className="text-lg font-medium text-gray-900">About</h3>
         <p className="text-gray-700">
-          {campground.notes || 'Recreation.gov campground. See the official page for full details.'}
+          {campground.notes || CAMPGROUND_NOTES_FALLBACK}
         </p>
         {campground.lastVerifiedAt && (
           <p className="text-xs text-gray-500">Last verified: {campground.lastVerifiedAt}</p>

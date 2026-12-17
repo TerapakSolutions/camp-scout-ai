@@ -20,7 +20,8 @@ import { geocodeZip, type ZipLocation } from '../api/campgroundMediaClient'
 import { haversineMiles } from '../utils/geo'
 import { useAuth } from '../contexts/AuthContext'
 import SignInPrompt from '../components/SignInPrompt'
-import { applyPageSeo, SITE_NAME } from '../utils/seo'
+import { applyPageSeo } from '../utils/seo'
+import { CAMPGROUNDS_SEO } from '../utils/pageMeta'
 
 // Drive-time-ish presets (straight-line miles).
 const RADIUS_OPTIONS = [
@@ -72,12 +73,7 @@ export default function CampgroundsPage() {
   }
 
   useEffect(() => {
-    applyPageSeo({
-      title: `Browse Northern California Campgrounds — ${SITE_NAME}`,
-      description:
-        'Browse Northern California campgrounds by region, amenity and tag, with official park sources and reservation links.',
-      path: '/campgrounds',
-    })
+    applyPageSeo(CAMPGROUNDS_SEO)
   }, [])
 
   useEffect(() => {
