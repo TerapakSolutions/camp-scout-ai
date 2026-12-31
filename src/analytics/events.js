@@ -10,7 +10,7 @@
  * itself: the landing page's address, and the previous page's RAW one (e.g. ?session_id=cs_…).
  */
 
-import { sanitizePageLocation } from './gaPrivacy.js';
+import { pageFields } from './gaPrivacy.js';
 
 export const EVENT_NAMES = Object.freeze([
   'availability_view',
@@ -34,8 +34,7 @@ export function trackEvent(name, { campgroundId, signedIn }) {
   /** @type {Record<string, string | boolean>} */
   const params = {
     signed_in: Boolean(signedIn),
-    page_location: sanitizePageLocation(w.location.href),
-    page_referrer: sanitizePageLocation(w.document.referrer) || `${w.location.origin}/`,
+    ...pageFields(w),
   };
   if (campgroundId && CAMPGROUND_ID.test(campgroundId)) {
     params.campground_id = campgroundId;
