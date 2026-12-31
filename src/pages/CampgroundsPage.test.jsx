@@ -177,6 +177,18 @@ describe('CampgroundsPage promises', () => {
 
   const signedIn = { email: 'camper@example.com' }
 
+  // One row as /api/campgrounds/recgov returns it (fetchStateCampgrounds), not in the curated list.
+  const importedRow = {
+    id: '1000',
+    facilityId: '1000',
+    name: 'Ackerman Campground',
+    region: 'Northern California',
+    latitude: 39,
+    longitude: -120,
+    reservationUrl: 'https://www.recreation.gov/camping/campgrounds/1000',
+    description: '',
+  }
+
   it.each([
     ['signed out', null],
     ['signed in', signedIn],
@@ -203,10 +215,11 @@ describe('CampgroundsPage promises', () => {
     expect(screen.getByText(/Fully booked\?/)).toHaveTextContent('Sign in to set one up')
   })
 
-  it('signed in: keeps the full-list line, and asks for no sign-in', async () => {
+  it('signed in: lists imported campgrounds, keeps the full-list line, and asks for no sign-in', async () => {
+    fetchRecgovCampgrounds.mockResolvedValueOnce([importedRow])
     await renderAs(signedIn)
 
-    expect(fetchRecgovCampgrounds).toHaveBeenCalled()
+    expect(screen.getByText('Ackerman Campground')).toBeInTheDocument()
     expect(screen.getByText(/plus every California Recreation\.gov campground/)).toBeInTheDocument()
     expect(screen.queryByText(/sign in/i)).not.toBeInTheDocument()
   })
