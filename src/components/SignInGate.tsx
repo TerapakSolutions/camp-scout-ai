@@ -5,12 +5,18 @@
  */
 import { FiCompass } from 'react-icons/fi'
 
+import { trackEvent } from '../analytics/events'
 import { startGoogleSignIn, useAuth } from '../contexts/AuthContext'
 
 const FLY_APP_URL = 'https://campscout.terapak.com'
 
 export default function SignInGate() {
-  const { hasServer } = useAuth()
+  const { hasServer, isAuthenticated } = useAuth()
+
+  function signIn() {
+    trackEvent('sign_in_click', { signedIn: isAuthenticated })
+    startGoogleSignIn()
+  }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-gray-950 px-4 text-white">
@@ -27,7 +33,7 @@ export default function SignInGate() {
         {hasServer ? (
           <button
             type="button"
-            onClick={startGoogleSignIn}
+            onClick={signIn}
             className="inline-flex w-full items-center justify-center gap-3 rounded-lg bg-white px-4 py-3 font-medium text-gray-800 transition hover:bg-gray-100"
           >
             <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
