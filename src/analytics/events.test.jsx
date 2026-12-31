@@ -7,12 +7,14 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import { EVENT_NAMES, trackEvent } from './events'
-import { AuthProvider } from '../contexts/AuthContext'
+import { AuthProvider, startGoogleSignIn } from '../contexts/AuthContext'
 import CampgroundDetailPage from '../pages/CampgroundDetailPage'
+import WatchesPage from '../pages/WatchesPage'
 import SignInGate from '../components/SignInGate'
+import LiveAvailability from '../components/LiveAvailability'
 import WatchCreateForm from '../components/WatchCreateForm'
 import { fetchAvailability } from '../api/availabilityClient.js'
-import { createWatch, WatchApiError } from '../api/watchClient.js'
+import { createWatch, listAlerts, listWatches, WatchApiError } from '../api/watchClient.js'
 import { campgrounds } from '../data/campgrounds.js'
 
 jest.mock('../api/availabilityClient.js', () => ({
@@ -22,6 +24,8 @@ jest.mock('../api/availabilityClient.js', () => ({
 jest.mock('../api/watchClient.js', () => ({
   ...jest.requireActual('../api/watchClient.js'),
   createWatch: jest.fn(),
+  listAlerts: jest.fn(),
+  listWatches: jest.fn(),
 }))
 jest.mock('../api/campgroundMediaClient', () => ({
   ...jest.requireActual('../api/campgroundMediaClient'),
@@ -40,8 +44,16 @@ jest.mock('../contexts/AuthContext', () => ({
 
 const UPPER_PINES = 'yosemite-upper-pines'
 
-/** Events sent, as [name, params]. */
-const sent = () => window.gtag.mock.calls.filter(([kind]) => kind === 'event').map(([, name, params]) => [name, params])
+/** Events sent, as [name, params], without the page fields (they have their own tests). */
+const sent = () =>
+  window.gtag.mock.calls
+    .filter(([kind]) => kind === 'event')
+    .map(([, name, params]) => {
+      const own = { ...params }
+      delete own.page_location
+      delete own.page_referrer
+      return [name, own]
+    })
 
 function signIn(signedIn) {
   window.__CAMP_SCOUT_RUNTIME__ = signedIn
@@ -88,6 +100,7 @@ beforeEach(() => {
   window.gtag = jest.fn()
   fetchAvailability.mockReset().mockResolvedValue(month)
   createWatch.mockReset()
+  startGoogleSignIn.mockClear()
 })
 afterEach(() => {
   delete window.gtag
@@ -126,6 +139,42 @@ describe('trackEvent', () => {
     expect([...EVENT_NAMES].sort()).toEqual(['availability_view', 'booking_click', 'sign_in_click', 'watch_created'])
   })
 
+  describe('page address and referrer', () => {
+    const setReferrer = (value) =>
+      Object.defineProperty(document, 'referrer', { value, configurable: true })
+    afterEach(() => {
+      window.history.replaceState(null, '', '/')
+      delete document.referrer
+    })
+    const page = () => {
+      trackEvent('sign_in_click', { signedIn: false })
+      const { page_location, page_referrer } = window.gtag.mock.calls[0][2]
+      return { page_location, page_referrer }
+    }
+
+    // Left out, gtag fills both in itself: the landing page, and the raw previous address.
+    it('names the current page, with private query values removed from both', () => {
+      window.history.replaceState(null, '', '/campgrounds?zip=95709&q=private&tag=lake')
+      setReferrer('http://localhost/donation-success?session_id=cs_test_abc')
+      expect(page()).toEqual({
+        page_location: 'http://localhost/campgrounds?tag=lake',
+        page_referrer: 'http://localhost/donation-success',
+      })
+    })
+
+    it('always sets a referrer, so gtag never falls back to its own', () => {
+      setReferrer('')
+      expect(page().page_referrer).toBe('http://localhost/')
+    })
+  })
+
+  it('never throws, so analytics cannot break sign-in or a saved watch', () => {
+    window.gtag = jest.fn(() => {
+      throw new Error('blocked')
+    })
+    expect(() => trackEvent('sign_in_click', { signedIn: false })).not.toThrow()
+  })
+
   it('does nothing when GA has not started (local, staging, no Measurement ID)', () => {
     delete window.gtag
     expect(() => trackEvent('booking_click', { signedIn: true })).not.toThrow()
@@ -150,6 +199,18 @@ describe('where the events fire', () => {
     expect(sent()).toEqual([])
   })
 
+  it('availability_view: not sent for a campground still loading after a jump from another', async () => {
+    const source = (facilityId) => ({ platform: 'recgov', facilityId, platformName: 'Recreation.gov' })
+    const { rerender } = render(<LiveAvailability source={source('232447')} campgroundId={UPPER_PINES} />)
+    await screen.findByText(/1 of 237 sites/)
+    window.gtag.mockClear()
+
+    fetchAvailability.mockRejectedValue(new Error('down'))
+    rerender(<LiveAvailability source={source('234039')} campgroundId="lassen-manzanita-lake" />)
+    await screen.findByText('down')
+    expect(sent()).toEqual([])
+  })
+
   it('booking_click: a site link and the full calendar', async () => {
     renderDetail(UPPER_PINES, true)
     fireEvent.click(await screen.findByRole('link', { name: /Book site 044/ }))
@@ -159,6 +220,31 @@ describe('where the events fire', () => {
     expect(bookings).toEqual([
       ['booking_click', { campground_id: UPPER_PINES, signed_in: true }],
       ['booking_click', { campground_id: UPPER_PINES, signed_in: true }],
+    ])
+  })
+
+  it('booking_click: Book on an alert names the watched campground, or none if the watch is gone', async () => {
+    signIn(true)
+    listWatches.mockResolvedValue([
+      {
+        id: 'w1', platform: 'flybook', facilityId: '356', campgroundName: 'Sly Park',
+        startDate: '2027-06-01', endDate: '2027-06-05', minNights: 1, status: 'active',
+        lastPolledAt: null, lastPollStatus: null, siteFilters: null, createdAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    const alert = (id, watchId) => ({
+      id, watchId, siteId: id, siteName: id, date: '2027-06-02', channel: 'push',
+      deepLink: 'https://example.com/book', messageBody: null, deliveryStatus: 'sent',
+      sentAt: '2026-12-11T18:00:00Z',
+    })
+    listAlerts.mockResolvedValue([alert('a1', 'w1'), alert('a2', 'deleted')])
+    render(<MemoryRouter><AuthProvider><WatchesPage /></AuthProvider></MemoryRouter>)
+
+    const links = await screen.findAllByRole('link', { name: 'Book' })
+    links.forEach((link) => fireEvent.click(link))
+    expect(sent()).toEqual([
+      ['booking_click', { campground_id: 'sly-park', signed_in: true }],
+      ['booking_click', { signed_in: true }],
     ])
   })
 
@@ -174,6 +260,7 @@ describe('where the events fire', () => {
     expect(prompts).toHaveLength(3)
     for (const prompt of prompts) await userEvent.click(prompt)
     expect(sent()).toEqual(prompts.map(() => ['sign_in_click', { campground_id: UPPER_PINES, signed_in: false }]))
+    expect(startGoogleSignIn).toHaveBeenCalledTimes(3)
   })
 
   it('sign_in_click: an unknown ID from the address bar is not sent', async () => {
@@ -187,6 +274,7 @@ describe('where the events fire', () => {
     render(<AuthProvider><SignInGate /></AuthProvider>)
     await userEvent.click(screen.getByRole('button', { name: /Sign in with Google/ }))
     expect(sent()).toEqual([['sign_in_click', { signed_in: false }]])
+    expect(startGoogleSignIn).toHaveBeenCalledTimes(1)
   })
 
   describe('watch_created', () => {

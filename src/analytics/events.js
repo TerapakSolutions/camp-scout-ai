@@ -4,9 +4,13 @@
  * Separate from gtag.js because that file reads import.meta, which jest cannot load. `window.gtag`
  * exists only after initAnalytics() has run on the production host, so elsewhere this does nothing.
  *
- * 🔴 PRIVACY: an event carries a campground ID and signed-in state, and nothing else. Never add a
+ * 🔴 PRIVACY: our fields are a campground ID and signed-in state, and nothing else. Never add a
  * ZIP, search text, coordinates, an email, dates, or a booking URL (see gaPrivacy.js).
+ * The page address and referrer are set, sanitized, on every event. Left out, gtag fills them in
+ * itself: the landing page's address, and the previous page's RAW one (e.g. ?session_id=cs_…).
  */
+
+import { sanitizePageLocation } from './gaPrivacy.js';
 
 export const EVENT_NAMES = Object.freeze([
   'availability_view',
@@ -27,10 +31,18 @@ export function trackEvent(name, { campgroundId, signedIn }) {
   if (!w || !w.gtag || !EVENT_NAMES.includes(name)) {
     return;
   }
-  /** @type {{ campground_id?: string, signed_in: boolean }} */
-  const params = { signed_in: Boolean(signedIn) };
+  /** @type {Record<string, string | boolean>} */
+  const params = {
+    signed_in: Boolean(signedIn),
+    page_location: sanitizePageLocation(w.location.href),
+    page_referrer: sanitizePageLocation(w.document.referrer) || `${w.location.origin}/`,
+  };
   if (campgroundId && CAMPGROUND_ID.test(campgroundId)) {
     params.campground_id = campgroundId;
   }
-  w.gtag('event', name, params);
+  try {
+    w.gtag('event', name, params);
+  } catch {
+    // Analytics must never break sign-in, booking, or a watch that was just saved.
+  }
 }

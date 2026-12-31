@@ -92,7 +92,8 @@ export default function LiveAvailability({ source, campgroundId, onWatch }: Prop
   const sites = data ? (showAllSites ? data.sites : data.sites.slice(0, SITES_SHOWN)) : []
 
   // One view per campground, on the first answer: not per month, and not when the site didn't answer.
-  const hasAnswer = data !== null
+  // `data` is the last campground's until the new one loads, so check whose it is.
+  const hasAnswer = data?.facilityId === source.facilityId
   const viewed = useRef<string | null>(null)
   useEffect(() => {
     if (!hasAnswer || viewed.current === source.facilityId) return
