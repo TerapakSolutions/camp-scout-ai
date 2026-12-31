@@ -6,8 +6,10 @@
  */
 import { useEffect, useState, type FormEvent } from 'react'
 
+import { trackEvent } from '../analytics/events'
 import { createWatch, WatchApiError, type Watch } from '../api/watchClient.js'
 import { fetchMonthlyClimate, type MonthClimate } from '../api/campgroundMediaClient.js'
+import { campgroundIdForWatch } from '../data/watchCampgroundId.js'
 import { parseRecGovCampgroundId } from '../utils/recgov.js'
 
 interface WatchCreateFormProps {
@@ -147,6 +149,8 @@ export default function WatchCreateForm({
           ? { recgovUrl: url.trim() }
           : { platform, facilityId: facilityIdProp }),
       })
+      // Creating a watch needs a session, so this is always signed in.
+      trackEvent('watch_created', { campgroundId: campgroundIdForWatch(watch), signedIn: true })
       if (!fixedCampground) {
         setName('')
         setUrl('')

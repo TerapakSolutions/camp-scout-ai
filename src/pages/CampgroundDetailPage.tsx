@@ -7,6 +7,7 @@ import { isWatchable, parseRecGovCampgroundId } from '../utils/recgov.js'
 import { flybookConfigForCampground } from '../data/flybookCampgrounds.js'
 import { fetchCampgroundPhoto, type CampgroundPhoto } from '../api/campgroundMediaClient.js'
 import WatchCreateForm from '../components/WatchCreateForm.js'
+import { trackEvent } from '../analytics/events'
 import AvailabilityNotice from '../components/AvailabilityNotice'
 import LiveAvailability from '../components/LiveAvailability.js'
 import { liveAvailabilitySource } from '../utils/liveAvailability.js'
@@ -222,6 +223,7 @@ export default function CampgroundDetailPage() {
       {liveSource && isAuthenticated && isApiAvailable() ? (
         <LiveAvailability
           source={liveSource}
+          campgroundId={campground.id}
           onWatch={() => {
             setShowWatch(true)
             document.getElementById('watch-for-cancellations')?.scrollIntoView({ behavior: 'smooth' })
@@ -230,7 +232,7 @@ export default function CampgroundDetailPage() {
       ) : liveSource ? (
         <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-2">
           <h3 className="text-lg font-medium text-gray-900">Live availability</h3>
-          <SignInPrompt action="see open nights and book a site" />
+          <SignInPrompt action="see open nights and book a site" campgroundId={campground.id} />
         </section>
       ) : (
         <AvailabilityNotice campground={campground} />
@@ -249,7 +251,7 @@ export default function CampgroundDetailPage() {
       {!isAuthenticated ? (
         <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-2">
           <h3 className="text-lg font-medium text-gray-900">AI summary</h3>
-          <SignInPrompt action="see the AI summary" />
+          <SignInPrompt action="see the AI summary" campgroundId={campground.id} />
         </section>
       ) : (
       <CampgroundAiSummary
@@ -300,6 +302,9 @@ export default function CampgroundDetailPage() {
           </a>
           <a
             href={campground.reservationUrl}
+            onClick={() =>
+              trackEvent('booking_click', { campgroundId: campground.id, signedIn: isAuthenticated })
+            }
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-green-700 px-4 py-2 text-sm font-medium text-green-700 hover:bg-green-50"
@@ -313,7 +318,7 @@ export default function CampgroundDetailPage() {
       {!isAuthenticated && (isWatchable(campground.reservationUrl) || flybookWatch) && (
         <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-3">
           <h3 className="text-lg font-medium text-gray-900">Watch for cancellations</h3>
-          <SignInPrompt action="watch this campground for cancellations" />
+          <SignInPrompt action="watch this campground for cancellations" campgroundId={campground.id} />
         </section>
       )}
 

@@ -15,6 +15,8 @@ import {
   type Alert,
   type Watch,
 } from '../api/watchClient.js'
+import { trackEvent } from '../analytics/events'
+import { campgroundIdForWatch } from '../data/watchCampgroundId.js'
 import WatchCampgroundPicker from '../components/WatchCampgroundPicker.js'
 
 const card = 'rounded-lg border border-gray-200 bg-white p-6 shadow-sm'
@@ -105,6 +107,12 @@ export default function WatchesPage() {
     } catch (err) {
       setActionError(err instanceof WatchApiError ? err.message : 'Delete failed.')
     }
+  }
+
+  function trackAlertBooking(alert: Alert) {
+    // An alert can outlive its watch, and then there is no campground to name.
+    const watch = watches?.find((w) => w.id === alert.watchId)
+    trackEvent('booking_click', { campgroundId: watch && campgroundIdForWatch(watch), signedIn: true })
   }
 
   async function clearAllAlerts() {
@@ -223,6 +231,7 @@ export default function WatchesPage() {
                 {a.deepLink && (
                   <a
                     href={a.deepLink}
+                    onClick={() => trackAlertBooking(a)}
                     target="_blank"
                     rel="noreferrer"
                     className="rounded-md bg-green-700 px-3 py-1.5 text-sm text-white hover:bg-green-800"

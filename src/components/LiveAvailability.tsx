@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { FiChevronLeft, FiChevronRight, FiExternalLink } from 'react-icons/fi'
 
+import { trackEvent } from '../analytics/events'
 import { fetchAvailability, type LiveAvailability as Availability } from '../api/availabilityClient.js'
+import { useAuth } from '../contexts/AuthContext'
 import type { LiveAvailabilitySource } from '../utils/liveAvailability.js'
 
 const TIME_ZONE = 'America/Los_Angeles'
@@ -55,12 +57,15 @@ type State =
 
 interface Props {
   source: LiveAvailabilitySource
+  /** The campground's page ID, for analytics. */
+  campgroundId?: string
   /** Shown when nothing is open: opens the page's "Watch for cancellations" form. */
   onWatch?: () => void
 }
 
 /** Open nights and bookable sites for one campground, a month at a time. */
-export default function LiveAvailability({ source, onWatch }: Props) {
+export default function LiveAvailability({ source, campgroundId, onWatch }: Props) {
+  const { isAuthenticated } = useAuth()
   const firstMonth = currentMonthKey()
   const lastMonth = addMonths(firstMonth, MAX_MONTHS_AHEAD)
   const [month, setMonth] = useState(firstMonth)
@@ -85,6 +90,18 @@ export default function LiveAvailability({ source, onWatch }: Props) {
 
   const data = state.status === 'ready' ? state.data : null
   const sites = data ? (showAllSites ? data.sites : data.sites.slice(0, SITES_SHOWN)) : []
+
+  // One view per campground, on the first answer: not per month, and not when the site didn't answer.
+  // `data` is the last campground's until the new one loads, so check whose it is.
+  const hasAnswer = data?.facilityId === source.facilityId
+  const viewed = useRef<string | null>(null)
+  useEffect(() => {
+    if (!hasAnswer || viewed.current === source.facilityId) return
+    viewed.current = source.facilityId
+    trackEvent('availability_view', { campgroundId, signedIn: isAuthenticated })
+  }, [hasAnswer, source.facilityId, campgroundId, isAuthenticated])
+
+  const trackBooking = () => trackEvent('booking_click', { campgroundId, signedIn: isAuthenticated })
 
   return (
     <section
@@ -192,6 +209,7 @@ export default function LiveAvailability({ source, onWatch }: Props) {
                 </div>
                 <a
                   href={site.bookUrl}
+                  onClick={trackBooking}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex shrink-0 items-center rounded-lg bg-green-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-green-800"
@@ -223,6 +241,7 @@ export default function LiveAvailability({ source, onWatch }: Props) {
       {data && (
         <a
           href={data.campgroundUrl}
+          onClick={trackBooking}
           target="_blank"
           rel="noopener noreferrer"
           className="mt-3 flex w-fit items-center text-sm text-green-700 hover:text-green-900"
