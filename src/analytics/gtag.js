@@ -50,6 +50,13 @@ export function initAnalytics() {
     return;
   }
 
+  // GA4's automatic hits (history page views, site search) read the address bar itself, so clean it
+  // before Google's script loads: no Stripe ?session_id=, ZIP, or search text. Campground filters stay.
+  const cleanHref = sanitizePageLocation(window.location.href);
+  if (cleanHref && cleanHref !== window.location.href) {
+    window.history.replaceState(window.history.state, '', cleanHref);
+  }
+
   const script = document.createElement('script');
   script.async = true;
   script.src = `https://www.googletagmanager.com/gtag/js?id=${MEASUREMENT_ID}`;
@@ -73,7 +80,6 @@ export function initAnalytics() {
   gtag('js', new Date());
   // Default send_page_view:true fires the landing page_view here, which is what
   // records the referral source (LinkedIn, Google, direct) for the session.
-  // page_location is sanitized so e.g. the Stripe ?session_id= never reaches Google.
   // A direct visit has no referrer, and gets none here, so it isn't reported as a self-referral.
   const referrer = sanitizeReferrer(w.document.referrer);
   gtag('config', MEASUREMENT_ID, {

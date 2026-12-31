@@ -17,14 +17,54 @@ function load(href, referrer) {
     .replace(/^import \{([^}]*)\} from '\.\/gaPrivacy\.js';$/m, 'const {$1} = gaPrivacy;')
     .replace(/^export /gm, '')
   const url = new URL(href)
-  const document = { referrer, createElement: () => ({}), head: { appendChild: () => {} } }
-  const window = { location: { href, origin: url.origin, hostname: url.hostname }, document }
+  const atScriptLoad = []
+  const document = {
+    referrer,
+    createElement: () => ({}),
+    head: { appendChild: () => atScriptLoad.push(window.location.href) },
+  }
+  const window = {
+    location: { href, origin: url.origin, hostname: url.hostname },
+    history: {
+      state: { idx: 3 },
+      replaceState: jest.fn((_state, _title, next) => {
+        window.location.href = new URL(next, window.location.href).href
+      }),
+    },
+    document,
+  }
   const run = new Function('gaPrivacy', 'window', 'document', `${source}\nreturn { initAnalytics, trackPageView };`)
   const ga = run(gaPrivacy, window, document)
   const sent = (kind, name) =>
     (window.dataLayer ?? []).map((args) => Array.from(args)).filter(([k, n]) => k === kind && n === name)
-  return { ...ga, sent }
+  return { ...ga, sent, window, atScriptLoad }
 }
+
+// GA4's own automatic hits (history page views, site search) read the address bar, not our fields.
+describe('address bar', () => {
+  it.each([
+    ['/donation-success?session_id=cs_test_abc', '/donation-success'],
+    ['/campgrounds/sly-park?zip=95709&q=secret', '/campgrounds/sly-park'],
+    ['/campgrounds?region=sierra&zip=95709&tag=lake#x', '/campgrounds?region=sierra&tag=lake'],
+  ])('%s is cleaned before Google\'s script loads, keeping campground filters', (from, to) => {
+    const ga = load(HOST + from, '')
+    ga.initAnalytics()
+    expect(ga.atScriptLoad).toEqual([HOST + to])
+    expect(ga.window.history.replaceState).toHaveBeenCalledWith({ idx: 3 }, '', HOST + to)
+  })
+
+  it('is left alone when there is nothing to remove', () => {
+    const ga = load(`${HOST}/campgrounds?tag=lake`, '')
+    ga.initAnalytics()
+    expect(ga.window.history.replaceState).not.toHaveBeenCalled()
+  })
+
+  it('is left alone where GA does not run', () => {
+    const ga = load('http://localhost:5173/campgrounds?zip=95709', '')
+    ga.initAnalytics()
+    expect(ga.window.history.replaceState).not.toHaveBeenCalled()
+  })
+})
 
 describe('what gtag.js sends', () => {
   it('in-app page_view: the referrer never carries the donation session, ZIP, or search text', () => {
@@ -62,6 +102,10 @@ describe('what gtag.js sends', () => {
     for (const [referrer, expected] of [
       ['https://www.linkedin.com/', 'https://www.linkedin.com/'],
       ['android-app://com.linkedin.android/', 'android-app://com.linkedin.android/'],
+      [
+        'android-app://com.google.android.googlequicksearchbox/https/www.google.com?q=x',
+        'android-app://com.google.android.googlequicksearchbox/',
+      ],
     ]) {
       const ga = load(`${HOST}/campgrounds`, referrer)
       ga.initAnalytics()
