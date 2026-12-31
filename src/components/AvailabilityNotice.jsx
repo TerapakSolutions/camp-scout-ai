@@ -10,10 +10,11 @@ import { isReserveCalifornia, liveAvailabilitySource } from '../utils/liveAvaila
  *   availability itself (LiveAvailability).
  * - With a `campground` we cannot read (California state parks, operator sites): says so.
  * - With no `campground` (the list page): one line on what is and is not connected.
+ *   `needsSignIn` adds that open nights need a session.
  *
- * @param {{ campground?: { id: string, reservationUrl?: string | null } | null, compact?: boolean }} props
+ * @param {{ campground?: { id: string, reservationUrl?: string | null } | null, compact?: boolean, needsSignIn?: boolean }} props
  */
-export default function AvailabilityNotice({ campground = null, compact = false }) {
+export default function AvailabilityNotice({ campground = null, compact = false, needsSignIn = false }) {
   if (!campground) {
     return (
       <div
@@ -24,7 +25,8 @@ export default function AvailabilityNotice({ campground = null, compact = false 
         <div>
           <p className="font-semibold">Live availability for Recreation.gov campgrounds</p>
           <p className="mt-1 text-sm text-green-800">
-            Open a campground marked &ldquo;Live availability&rdquo; to see open nights and book a site.
+            Open a campground marked &ldquo;Live availability&rdquo;{needsSignIn ? ' and sign in' : ''} to
+            see open nights and book a site.
             California state parks are not connected yet; use their reservation link.
           </p>
         </div>

@@ -141,7 +141,9 @@ export default function CampgroundsPage() {
       <div>
         <h2 className="text-2xl font-semibold text-gray-900">Browse Campgrounds</h2>
         <p className="mt-1 text-sm text-gray-600">
-          Curated Northern California picks plus every California Recreation.gov campground.
+          {isAuthenticated
+            ? 'Curated Northern California picks plus every California Recreation.gov campground.'
+            : 'Curated Northern California campgrounds, with official sources and reservation links. Sign in to add California’s Recreation.gov campgrounds to the list.'}
         </p>
       </div>
 
@@ -152,8 +154,9 @@ export default function CampgroundsPage() {
             <div>
               <h3 className="text-lg font-semibold">Never miss a cancellation</h3>
               <p className="mt-1 max-w-2xl text-sm text-green-50">
-                Fully booked? Set a watch on any campground and dates — we&apos;ll ping your phone
-                the moment a spot frees up, with a tap-to-book link. Weekends-only if you like.
+                Fully booked? Pick your dates and set a watch. It works for Recreation.gov campgrounds
+                and Sly Park. We&apos;ll ping your phone the moment a spot frees up, with a tap-to-book
+                link. Weekends-only if you like.{isAuthenticated ? '' : ' Sign in to set one up.'}
               </p>
             </div>
           </div>
@@ -166,7 +169,7 @@ export default function CampgroundsPage() {
         </div>
       </div>
 
-      <AvailabilityNotice />
+      <AvailabilityNotice needsSignIn={!isAuthenticated} />
 
       <CampgroundFilters
         query={query}

@@ -1,8 +1,15 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import CampgroundsPage from './CampgroundsPage'
+import { AuthProvider } from '../contexts/AuthContext'
 import { getAllRegions, getAllTags } from '../data/campgroundData'
+import { fetchRecgovCampgrounds } from '../api/campgroundMediaClient'
+
+jest.mock('../api/campgroundMediaClient', () => ({
+  ...jest.requireActual('../api/campgroundMediaClient'),
+  fetchRecgovCampgrounds: jest.fn(() => Promise.resolve([])),
+}))
 
 function renderCampgroundsPage(initialEntry = '/campgrounds') {
   return render(
@@ -146,5 +153,74 @@ describe('CampgroundsPage', () => {
     expect(
       within(screen.getByLabelText('Filter by tag')).getByRole('checkbox', { name: secondTag })
     ).toBeChecked()
+  })
+})
+
+/** Epic CG-1.1: the page promises only what the visitor can do. */
+describe('CampgroundsPage promises', () => {
+  async function renderAs(user) {
+    window.__CAMP_SCOUT_RUNTIME__ = user ? { apiToken: 'tok', user } : {}
+    render(
+      <MemoryRouter initialEntries={['/campgrounds']}>
+        <AuthProvider>
+          <CampgroundsPage />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+    if (user) await waitFor(() => expect(screen.queryByText(/loading more/)).not.toBeInTheDocument())
+  }
+
+  afterEach(() => {
+    delete window.__CAMP_SCOUT_RUNTIME__
+    fetchRecgovCampgrounds.mockClear()
+  })
+
+  const signedIn = { email: 'camper@example.com' }
+
+  // One row as /api/campgrounds/recgov returns it (fetchStateCampgrounds), not in the curated list.
+  const importedRow = {
+    id: '1000',
+    facilityId: '1000',
+    name: 'Ackerman Campground',
+    region: 'Northern California',
+    latitude: 39,
+    longitude: -120,
+    reservationUrl: 'https://www.recreation.gov/camping/campgrounds/1000',
+    description: '',
+  }
+
+  it.each([
+    ['signed out', null],
+    ['signed in', signedIn],
+  ])('%s: the watch banner names what can be watched, not "any campground"', async (_state, user) => {
+    await renderAs(user)
+
+    const banner = screen.getByText(/Fully booked\?/)
+    expect(banner).toHaveTextContent('Recreation.gov campgrounds and Sly Park')
+    expect(banner).not.toHaveTextContent(/any campground/i)
+  })
+
+  it('signed out: does not claim the Recreation.gov list, and says sign-in adds it', async () => {
+    await renderAs(null)
+
+    expect(fetchRecgovCampgrounds).not.toHaveBeenCalled()
+    expect(screen.queryByText(/plus every California Recreation\.gov campground/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Sign in to add California.s Recreation\.gov campgrounds/)).toBeInTheDocument()
+  })
+
+  it('signed out: says open nights and watches need sign-in', async () => {
+    await renderAs(null)
+
+    expect(screen.getByRole('status')).toHaveTextContent('sign in to see open nights')
+    expect(screen.getByText(/Fully booked\?/)).toHaveTextContent('Sign in to set one up')
+  })
+
+  it('signed in: lists imported campgrounds, keeps the full-list line, and asks for no sign-in', async () => {
+    fetchRecgovCampgrounds.mockResolvedValueOnce([importedRow])
+    await renderAs(signedIn)
+
+    expect(screen.getByText('Ackerman Campground')).toBeInTheDocument()
+    expect(screen.getByText(/plus every California Recreation\.gov campground/)).toBeInTheDocument()
+    expect(screen.queryByText(/sign in/i)).not.toBeInTheDocument()
   })
 })
