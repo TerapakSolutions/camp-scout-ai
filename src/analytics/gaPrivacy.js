@@ -67,6 +67,34 @@ export function sanitizePageLocation(href) {
   }
 }
 
+/**
+ * document.referrer, sanitized; '' when there is none. An app referrer
+ * (android-app://com.linkedin.android/) has no web origin, so it keeps scheme and host only.
+ * @param {string} referrer
+ */
+export function sanitizeReferrer(referrer) {
+  if (/^https?:/i.test(referrer)) return sanitizePageLocation(referrer);
+  try {
+    const url = new URL(referrer);
+    return url.host ? `${url.protocol}//${url.host}/` : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The address and referrer for one GA hit after the landing page_view. Both are always set: gtag
+ * fills a missing one in itself, and its referrer is the previous page's RAW address
+ * (e.g. /donation-success?session_id=cs_…).
+ * @param {Window} w
+ */
+export function pageFields(w) {
+  return {
+    page_location: sanitizePageLocation(w.location.href),
+    page_referrer: sanitizeReferrer(w.document.referrer) || `${w.location.origin}/`,
+  };
+}
+
 /** Path (+ allowed query keys) from a router path like "/x?a=1". */
 export function sanitizePagePath(pathWithQuery) {
   const url = new URL(pathWithQuery, 'https://placeholder.invalid');

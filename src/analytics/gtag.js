@@ -19,8 +19,10 @@ import {
   CONSENT_DEFAULT,
   CONSENT_REGION_DENIED,
   isProductionHost,
+  pageFields,
   sanitizePageLocation,
   sanitizePagePath,
+  sanitizeReferrer,
 } from './gaPrivacy.js';
 
 const MEASUREMENT_ID = import.meta.env.VITE_GA_MEASUREMENT_ID;
@@ -72,8 +74,11 @@ export function initAnalytics() {
   // Default send_page_view:true fires the landing page_view here, which is what
   // records the referral source (LinkedIn, Google, direct) for the session.
   // page_location is sanitized so e.g. the Stripe ?session_id= never reaches Google.
+  // A direct visit has no referrer, and gets none here, so it isn't reported as a self-referral.
+  const referrer = sanitizeReferrer(w.document.referrer);
   gtag('config', MEASUREMENT_ID, {
     page_location: sanitizePageLocation(w.location.href),
+    ...(referrer ? { page_referrer: referrer } : {}),
     allow_google_signals: false,
     allow_ad_personalization_signals: false,
   });
@@ -92,6 +97,6 @@ export function trackPageView(path) {
   }
   w.gtag('event', 'page_view', {
     page_path: sanitizePagePath(path),
-    page_location: sanitizePageLocation(w.location.href),
+    ...pageFields(w),
   });
 }
