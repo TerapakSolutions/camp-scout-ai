@@ -25,6 +25,8 @@ describe('verified prices in the prompt', () => {
     'cheapest campground near Tahoe',
     'What is the cheapest campground?',
     'Which is cheaper, Emerald Bay or Ice House?',
+    // Nothing retrieved for this one states a fee.
+    'Which is cheaper, Yosemite or Lassen?',
   ])('"%s" gets every campground with a known rate, cheapest first', async (question) => {
     const { input } = await promptFor(question)
     const ranking = input.slice(input.indexOf('Campgrounds ranked by')).match(/^\d\. .+ — \$\d+\.\d\d/gm)
@@ -43,6 +45,37 @@ describe('verified prices in the prompt', () => {
     expect(input).toMatch(/fits the rest of the question/i)
   })
 
+  it('says a campground outside the ranking has no rate on file', async () => {
+    const { input } = await promptFor('Which is cheaper, Donner or Yosemite?')
+
+    expect(input).toMatch(/not listed in this ranking has no campsite rate on file/i)
+  })
+
+  it('scopes the answer to the ranking, not to the retrieved campgrounds', async () => {
+    const { instructions } = await promptFor('cheapest campground near Tahoe')
+
+    expect(instructions).toMatch(/your answer covers only the campgrounds ranked by campsite rate/)
+    expect(instructions).not.toMatch(/covers only [^.]*Donner/)
+  })
+
+  it('scopes an answer about price and elevation to both lists', async () => {
+    const { instructions } = await promptFor('cheapest campground near Tahoe at high elevation')
+
+    expect(instructions).toMatch(/covers only the campgrounds ranked by campsite rate and those in the verified campground elevations section/)
+  })
+
+  it.each([
+    'cheapest campground near Tahoe',
+    'cheapest campground near Tahoe at high elevation',
+  ])('lists each page once for "%s"', async (question) => {
+    const { sources } = await generateGroundedAnswer({
+      question,
+      answerProvider: { name: 'fake', generateAnswer: async () => ({ text: 'stub', model: 'stub' }) },
+    })
+
+    expect(new Set(sources.map((s) => s.sourceUrl)).size).toBe(sources.length)
+  })
+
   it('lists the page a ranked rate came from, even when that page was not retrieved', async () => {
     const { sources, citations } = await generateGroundedAnswer({
       question: 'cheapest campground near Tahoe',
@@ -51,7 +84,6 @@ describe('verified prices in the prompt', () => {
 
     expect(citations.some((c) => c.campgroundName?.includes('Emerald Bay'))).toBe(false)
     expect(sources.filter((s) => s.detail === 'Campsite rate: Eagle Point Campground (Emerald Bay SP)')).toHaveLength(1)
-    expect(new Set(sources.map((s) => s.sourceUrl)).size).toBe(sources.length)
   })
 
   it('lets the AI quote an amount the list leaves out', async () => {

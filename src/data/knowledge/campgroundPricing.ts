@@ -338,13 +338,13 @@ export function sortResultsForPriceQuestion(results) {
  * @returns {string}
  */
 export function buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrounds = []) {
-  if (pricingRecords.length === 0) {
-    return ''
-  }
+  const lines = []
 
-  const lines = [
-    'Verified pricing extracted from official sources. This list can be incomplete: you may also quote an amount stated in the excerpts below, for what the page says it covers. Never state any other amount.',
-  ]
+  if (pricingRecords.length > 0) {
+    lines.push(
+      'Verified pricing extracted from official sources. This list can be incomplete: you may also quote an amount stated in the excerpts below, for what the page says it covers. Never state any other amount.',
+    )
+  }
 
   for (const record of pricingRecords) {
     for (const fee of record.fees) {
@@ -355,10 +355,10 @@ export function buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrou
   }
 
   if (rankedCampgrounds.length > 0) {
-    lines.push('')
+    if (lines.length > 0) lines.push('')
     lines.push('Campgrounds ranked by lowest verified camping/site fee (official data only):')
     lines.push(
-      'This ranking covers only the campgrounds whose campsite rate is stated in our official sources, so say that other campgrounds may cost less. It ignores location and amenities: before naming one, check that it fits the rest of the question.',
+      'This ranking covers only the campgrounds whose campsite rate is stated in our official sources, so say that other campgrounds may cost less. A campground not listed in this ranking has no campsite rate on file: if the question names one, say so. The ranking ignores location and amenities: before naming one, check that it fits the rest of the question.',
     )
     rankedCampgrounds.forEach((entry, index) => {
       lines.push(

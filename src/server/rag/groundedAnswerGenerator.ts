@@ -115,6 +115,14 @@ export function buildGroundedAnswerInstructions(
     .join(', ')
   const coveredCampgrounds = [...new Set(sources.map((source) => source.campgroundName).filter(Boolean))]
 
+  // These compare every campground we have data for, not only the retrieved ones.
+  const rankedLists = [
+    priceOptions.isCheapestQuestion === true ? 'the campgrounds ranked by campsite rate' : null,
+    priceOptions.isElevationQuestion === true
+      ? `${priceOptions.isCheapestQuestion === true ? 'those' : 'the campgrounds'} in the verified campground elevations section`
+      : null,
+  ].filter((list) => list !== null)
+
   const baseRules = [
     'You are Camp Scout AI, a helpful assistant for Northern California campground visitors.',
     'Answer using ONLY the retrieved source excerpts provided in the user input.',
@@ -136,8 +144,8 @@ export function buildGroundedAnswerInstructions(
     // Prod 2026-12-15: 3 excerpts about Donner became "only one campground is available".
     '11. The excerpts are a small selection retrieved for this question, not the full list of campgrounds Camp Scout covers. ' +
       'Never say a campground is the only one available, or that these are all the campgrounds. ' +
-      (priceOptions.isElevationQuestion === true
-        ? 'If the question compares or ranks campgrounds, say your answer covers only the campgrounds in the verified campground elevations section.'
+      (rankedLists.length > 0
+        ? `If the question compares or ranks campgrounds, say your answer covers only ${rankedLists.join(' and ')}.`
         : coveredCampgrounds.length > 0
         ? `If the question compares or ranks campgrounds, say your answer covers only ${formatNameList(coveredCampgrounds)}.`
         : 'If the question compares or ranks campgrounds, say your answer covers only the campgrounds in the excerpts.'),
@@ -370,8 +378,9 @@ export async function generateGroundedAnswer({
     }))
     : []
   // The ranking can name a campground that wasn't retrieved, so list where its rate comes from.
+  const elevationUrls = new Set(elevationSources.map((source) => source.sourceUrl))
   const priceSources = rankedCampgrounds
-    .filter((entry) => !listedUrls.has(entry.sourceUrl))
+    .filter((entry) => !listedUrls.has(entry.sourceUrl) && !elevationUrls.has(entry.sourceUrl))
     .map((entry) => ({
       sourceName: entry.sourceName,
       sourceUrl: entry.sourceUrl,
