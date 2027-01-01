@@ -41,9 +41,10 @@ import {
 } from './api/campgroundMediaClient'
 
 const ORIGIN = 'https://campscout.terapak.com'
+const GOLD_BLUFFS = 'redwood-gold-bluffs-beach'
 // Recreation.gov campground with no curated image: signed in, it fetches the
 // official photo AND an AI summary, and is watchable — so it exercises every gated call.
-const GOLD_BLUFFS = 'redwood-gold-bluffs-beach'
+const MANZANITA_LAKE = 'lassen-manzanita-lake'
 
 function signIn() {
   window.__CAMP_SCOUT_RUNTIME__ = {
@@ -113,7 +114,7 @@ describe('AppRoutes — signed out', () => {
   })
 
   it('makes no ask/summary/watch/media calls on the detail page and offers sign-in instead', async () => {
-    renderAt(`/campgrounds/${GOLD_BLUFFS}`)
+    renderAt(`/campgrounds/${MANZANITA_LAKE}`)
 
     expect(await screen.findByText(/Sign in to see the AI summary/i)).toBeInTheDocument()
     expect(screen.getByText(/Sign in to watch this campground/i)).toBeInTheDocument()
@@ -261,9 +262,9 @@ describe('AppRoutes — signed in (control: the gated calls DO fire)', () => {
   beforeEach(signIn)
 
   it('detail page fetches the AI summary and the official photo, and offers a watch', async () => {
-    renderAt(`/campgrounds/${GOLD_BLUFFS}`)
+    renderAt(`/campgrounds/${MANZANITA_LAKE}`)
 
-    await waitFor(() => expect(postSummary).toHaveBeenCalledWith({ campgroundId: GOLD_BLUFFS }))
+    await waitFor(() => expect(postSummary).toHaveBeenCalledWith({ campgroundId: MANZANITA_LAKE }))
     await waitFor(() => expect(fetchCampgroundPhoto).toHaveBeenCalled())
     expect(screen.getByRole('button', { name: /Watch this campground/i })).toBeInTheDocument()
     expect(screen.queryByText(/Sign in to see the AI summary/i)).not.toBeInTheDocument()

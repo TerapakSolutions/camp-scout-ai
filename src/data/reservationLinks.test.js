@@ -21,6 +21,9 @@ const LINKS = {
   'sugar-pine-point': `${RC}/park/724`, // Sugar Pine Point SP
   'portola-redwoods': `${RC}/park/695`, // Portola Redwoods SP
   'standish-hickey': `${RC}/park/721`, // Standish-Hickey SRA
+  'redwood-jedediah-smith': `${RC}/park/660`, // Jedediah Smith Redwoods SP
+  // Prairie Creek's page on parks.ca.gov links to park 696, but that is only Elk Prairie Campground.
+  'redwood-gold-bluffs-beach': `${RC}/park/697`, // Prairie Creek Redwoods SP Gold Bluffs Beach Camp
   // Pantoll is first come, first served. ReserveCalifornia lists other Mount Tamalpais sites, not Pantoll.
   'mount-tamalpais-pantoll': `${RC}/`,
 }
