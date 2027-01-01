@@ -286,11 +286,12 @@ describe('generateGroundedAnswer', () => {
     expect(request.instructions).toContain('Do NOT invent review ratings')
   })
 
-  it('returns an honest insufficient-context response for cheapest campground questions without enough verified pricing', async () => {
+  it('returns an honest insufficient-context response when a cheapest question is limited to one campground, so there is nothing to compare', async () => {
     const generateAnswer = jest.fn()
 
     const result = await generateGroundedAnswer({
       question: 'What is the cheapest campground?',
+      campgroundId: 'ice-house-reservoir',
       answerProvider: { name: 'fake', generateAnswer },
     })
 

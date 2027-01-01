@@ -20,6 +20,7 @@ import type { RetrievalContextSource } from '../../data/knowledge/retrievalConte
 import { buildRetrievalContext } from '../../data/knowledge/retrievalContext.js'
 import {
   buildVerifiedPricingPromptSection,
+  extractAllCampgroundPricing,
   extractCampgroundPricingFromResults,
   hasSufficientPricingForCheapestComparison,
   INSUFFICIENT_PRICING_COMPARISON_MESSAGE,
@@ -294,8 +295,10 @@ export async function generateGroundedAnswer({
   const pricingRecords = queryIntent.isPriceQuestion
     ? extractCampgroundPricingFromResults(relevantResults)
     : []
+  // A question limited to one campground or document type compares only what it covers.
+  const comparesAllCampgrounds = !campgroundId && !documentType
   const rankedCampgrounds = queryIntent.isCheapestQuestion
-    ? rankCampgroundsByCampingFee(pricingRecords)
+    ? rankCampgroundsByCampingFee(comparesAllCampgrounds ? extractAllCampgroundPricing() : pricingRecords)
     : []
 
   if (
@@ -366,7 +369,16 @@ export async function generateGroundedAnswer({
       detail: `Elevation: ${entry.campgroundName}`,
     }))
     : []
-  const uniqueSources = [...retrievedSources, ...elevationSources]
+  // The ranking can name a campground that wasn't retrieved, so list where its rate comes from.
+  const priceSources = rankedCampgrounds
+    .filter((entry) => !listedUrls.has(entry.sourceUrl))
+    .map((entry) => ({
+      sourceName: entry.sourceName,
+      sourceUrl: entry.sourceUrl,
+      authorityRank: getSourceAuthorityRank(entry.sourceName),
+      detail: `Campsite rate: ${entry.campgroundName}`,
+    }))
+  const uniqueSources = [...retrievedSources, ...elevationSources, ...priceSources]
   const evidence = buildSupportingEvidence(relevantResults)
   const confidence = calculateAnswerConfidence(
     relevantResults.map((result) => result.relevanceScore),

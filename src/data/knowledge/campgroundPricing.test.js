@@ -1,5 +1,6 @@
 import {
   buildVerifiedPricingPromptSection,
+  extractAllCampgroundPricing,
   extractFeesFromContent,
   extractCampgroundPricingFromResult,
   hasSufficientPricingForCheapestComparison,
@@ -164,6 +165,21 @@ describe('campgroundPricing', () => {
   ])('reads the campsite rate in "%s"', (content, expected) => {
     const camping = extractFeesFromContent(content).filter((fee) => fee.feeType === 'camping')
     expect(camping.map((fee) => fee.amountUsd)).toEqual(expected)
+  })
+
+  it('reads only real campsite rates from the knowledge documents', () => {
+    // A new document that adds a line here can change the "cheapest" answer: check it's a campsite
+    // rate, not a hike-and-bike, pet, boat or senior price.
+    const rates = extractAllCampgroundPricing().flatMap((record) => record.fees
+      .filter((fee) => fee.feeType === 'camping')
+      .map((fee) => `${record.campgroundId} $${fee.amountUsd}`))
+    expect([...new Set(rates)].sort()).toEqual([
+      'emerald-bay-eagle-point $35',
+      'ice-house-reservoir $36',
+      'ice-house-reservoir $72',
+      'mcarthur-burney-falls $35',
+      'samuel-p-taylor $35',
+    ])
   })
 
   it('requires at least two campgrounds with camping fees for cheapest comparison', () => {

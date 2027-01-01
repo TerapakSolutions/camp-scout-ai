@@ -21,12 +21,19 @@ async function promptFor(question) {
 }
 
 describe('verified prices in the prompt', () => {
-  it('a cheapest question keeps the whole ranking', async () => {
-    const { input } = await promptFor('cheapest campground near Tahoe')
+  it.each([
+    'cheapest campground near Tahoe',
+    'What is the cheapest campground?',
+    'Which is cheaper, Emerald Bay or Ice House?',
+  ])('"%s" gets every campground with a known rate, cheapest first', async (question) => {
+    const { input } = await promptFor(question)
+    const ranking = input.slice(input.indexOf('Campgrounds ranked by')).match(/^\d\. .+ — \$\d+\.\d\d/gm)
 
-    expect(input).toContain('Campgrounds ranked by lowest verified camping/site fee')
-    expect(input).toMatch(/\d\. McArthur-Burney Falls State Park Campground — \$35\.00/)
-    expect(input).toMatch(/\d\. Ice House Campground \(Ice House Reservoir\) — \$36\.00/)
+    expect(ranking).toHaveLength(4)
+    expect(ranking.slice(0, 3).join('\n')).toMatch(/McArthur-Burney Falls.* — \$35\.00/)
+    expect(ranking.slice(0, 3).join('\n')).toMatch(/Eagle Point Campground \(Emerald Bay SP\) — \$35\.00/)
+    expect(ranking.slice(0, 3).join('\n')).toMatch(/Samuel P\. Taylor.* — \$35\.00/)
+    expect(ranking[3]).toMatch(/Ice House Campground.* — \$36\.00/)
   })
 
   it('says the ranking is partial and has to fit the rest of the question', async () => {
@@ -34,6 +41,24 @@ describe('verified prices in the prompt', () => {
 
     expect(input).toMatch(/other campgrounds may cost less/i)
     expect(input).toMatch(/fits the rest of the question/i)
+  })
+
+  it('lists the page a ranked rate came from, even when that page was not retrieved', async () => {
+    const { sources, citations } = await generateGroundedAnswer({
+      question: 'cheapest campground near Tahoe',
+      answerProvider: { name: 'fake', generateAnswer: async () => ({ text: 'stub', model: 'stub' }) },
+    })
+
+    expect(citations.some((c) => c.campgroundName?.includes('Emerald Bay'))).toBe(false)
+    expect(sources.filter((s) => s.detail === 'Campsite rate: Eagle Point Campground (Emerald Bay SP)')).toHaveLength(1)
+    expect(new Set(sources.map((s) => s.sourceUrl)).size).toBe(sources.length)
+  })
+
+  it('lets the AI quote an amount the list leaves out', async () => {
+    const { input } = await promptFor('What is the senior rate at Samuel P. Taylor?')
+
+    expect(input).toContain('Senior Campsite Rate: $33')
+    expect(input).toMatch(/may also quote an amount stated in the excerpts/)
   })
 
   it('a fee question about one campground keeps its prices', async () => {

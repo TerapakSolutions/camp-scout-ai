@@ -3,6 +3,8 @@
  * Never estimates or invents fees — only parses amounts explicitly present in text.
  */
 
+import { getCampgroundById } from '../campgroundData.js'
+import { getAllKnowledgeDocuments } from './documents.js'
 import type { RetrievalResult } from './knowledgeRetrieval.js'
 
 export type CampgroundFeeType = 'camping' | 'day_use' | 'supplemental' | 'fine'
@@ -236,6 +238,19 @@ export function extractCampgroundPricingFromResults(results) {
 }
 
 /**
+ * Prices from every knowledge document, for a ranking: retrieval keeps only some documents, so
+ * ranking those left out campgrounds whose rate we have.
+ */
+export function extractAllCampgroundPricing(): CampgroundPricingRecord[] {
+  return extractCampgroundPricingFromResults(getAllKnowledgeDocuments().map((document) => ({
+    document,
+    sourceUrl: document.sourceUrl,
+    sourceName: document.sourceName,
+    campgroundName: getCampgroundById(document.campgroundId)?.name,
+  })))
+}
+
+/**
  * Ranks campgrounds by lowest verified nightly/site camping fee.
  * Only campgrounds with explicit camping fee amounts are included.
  * @param {CampgroundPricingRecord[]} records
@@ -328,7 +343,7 @@ export function buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrou
   }
 
   const lines = [
-    'Verified pricing extracted from official sources (do not add amounts not listed here):',
+    'Verified pricing extracted from official sources. This list can be incomplete: you may also quote an amount stated in the excerpts below, for what the page says it covers. Never state any other amount.',
   ]
 
   for (const record of pricingRecords) {
@@ -343,7 +358,7 @@ export function buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrou
     lines.push('')
     lines.push('Campgrounds ranked by lowest verified camping/site fee (official data only):')
     lines.push(
-      'This ranking covers only campgrounds whose official pages state a fee, so say that other campgrounds may cost less. It ignores location and amenities: before naming one, check that it fits the rest of the question.',
+      'This ranking covers only the campgrounds whose campsite rate is stated in our official sources, so say that other campgrounds may cost less. It ignores location and amenities: before naming one, check that it fits the rest of the question.',
     )
     rankedCampgrounds.forEach((entry, index) => {
       lines.push(
