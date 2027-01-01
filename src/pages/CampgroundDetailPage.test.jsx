@@ -129,7 +129,8 @@ describe('CampgroundDetailPage', () => {
     expect(screen.getByText('Live availability is not available here yet')).toBeInTheDocument()
     expect(fetchAvailability).not.toHaveBeenCalled()
     // No curated image + a known operator (state park) → branded placeholder banner.
-    expect(screen.getByText('California State Parks')).toBeInTheDocument()
+    // Skips links: the "When to book" source has the same name.
+    expect(screen.getByText('California State Parks', { ignore: 'a' })).toBeInTheDocument()
 
     await waitFor(() => {
       expect(screen.getByText('AI summary')).toBeInTheDocument()
@@ -237,6 +238,18 @@ describe('CampgroundDetailPage', () => {
     const link = await screen.findByRole('link', { name })
     expect(link).toHaveAttribute('href', href)
     expect(link.parentElement).toContainElement(screen.getByRole('link', { name: 'Reservation portal' }))
+  })
+
+  it('says when to book beside the reservation link, and says nothing for Sly Park', async () => {
+    delete window.__CAMP_SCOUT_RUNTIME__
+    const { unmount } = renderDetail('portola-redwoods')
+    const line = await screen.findByText('Opens six months ahead at 8 a.m. Pacific.')
+    expect(line.closest('section')).toContainElement(screen.getByRole('link', { name: 'Reservation portal' }))
+    unmount()
+
+    renderDetail('sly-park')
+    expect(await screen.findByRole('link', { name: 'Reservation portal' })).toBeInTheDocument()
+    expect(screen.queryByText('When to book:')).not.toBeInTheDocument()
   })
 
   it('shows not found for unknown id', async () => {

@@ -34,6 +34,7 @@ export const CAMPGROUND_FIELDS = [
   'mapUrl',
   'mapSourceName',
   'mapKind',
+  'whenToBook',
 ]
 
 /**
@@ -75,6 +76,17 @@ export const CAMPGROUND_FIELDS = [
  * @property {string} [mapUrl] - HTTPS link to the operator's own map. Link only; never copy the map
  * @property {string} [mapSourceName] - Who publishes the map. Required with mapUrl
  * @property {'park'} [mapKind] - Set when the map shows the whole park and has no campsites on it
+ * @property {CampgroundBookingRule} [whenToBook] - Omit when no official page gives a booking rule
+ */
+
+/**
+ * What an official page says about when to book. Needs a window, a season or both.
+ * @typedef {Object} CampgroundBookingRule
+ * @property {string} [window] - How far ahead bookings open, e.g. "Book up to six months ahead"
+ * @property {string} [opensAt] - The time bookings open, e.g. "8 a.m. Pacific". Only with window
+ * @property {string} [season] - When the rule differs, e.g. "First come, first served in winter"
+ * @property {{ name: string, url: string }[]} sources - Every official page the rule comes from (HTTPS)
+ * @property {string} checkedOn - Date the pages were read, YYYY-MM-DD
  */
 
 /**
@@ -198,7 +210,7 @@ export function isValidCampground(campground) {
     if (new Set(priorities).size !== priorities.length) return false
   }
 
-  return hasValidMap(campground)
+  return hasValidMap(campground) && hasValidBookingRule(campground.whenToBook)
 }
 
 /** A map needs both a link and a source, or neither. */
@@ -206,8 +218,26 @@ function hasValidMap({ mapUrl, mapSourceName, mapKind }) {
   if (mapUrl === undefined) return mapSourceName === undefined && mapKind === undefined
   if (typeof mapSourceName !== 'string' || mapSourceName.trim() === '') return false
   if (mapKind !== undefined && mapKind !== 'park') return false
+  return isHttpsUrl(mapUrl)
+}
+
+const isText = (value) => typeof value === 'string' && value.trim() !== ''
+
+/** A booking rule is optional, but never appears without its official source and the date it was read. */
+function hasValidBookingRule(rule) {
+  if (rule === undefined) return true
+  if (rule === null || typeof rule !== 'object') return false
+  const { window, opensAt, season, sources, checkedOn } = rule
+  if (window === undefined && season === undefined) return false
+  if (opensAt !== undefined && window === undefined) return false
+  if ([window, opensAt, season].some((value) => value !== undefined && !isText(value))) return false
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(checkedOn) || Number.isNaN(Date.parse(checkedOn))) return false
+  return Array.isArray(sources) && sources.length > 0 && sources.every((source) => isText(source?.name) && isHttpsUrl(source.url))
+}
+
+function isHttpsUrl(value) {
   try {
-    return new URL(mapUrl).protocol === 'https:'
+    return new URL(value).protocol === 'https:'
   } catch {
     return false
   }

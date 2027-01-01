@@ -8,6 +8,14 @@ import { getAllCampgrounds } from './campgroundData.js'
 import { fetchRecgovCampgrounds, type RecgovCampground } from '../api/campgroundMediaClient.js'
 import { parseRecGovCampgroundId } from '../utils/recgov'
 
+export interface BookingRule {
+  window?: string
+  opensAt?: string
+  season?: string
+  sources: { name: string; url: string }[]
+  checkedOn: string
+}
+
 export interface DisplayCampground {
   id: string
   name: string
@@ -24,6 +32,8 @@ export interface DisplayCampground {
   mapUrl?: string
   mapSourceName?: string
   mapKind?: 'park'
+  /** When to book, from an official page (curated campgrounds only). See campgroundSchema.js. */
+  whenToBook?: BookingRule
   /** Coordinates (present on RIDB-imported campgrounds; used for distance filter). */
   latitude?: number | null
   longitude?: number | null
