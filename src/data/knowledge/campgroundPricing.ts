@@ -49,13 +49,18 @@ const CAMPING_FEE_RULES = [
     feeType: 'camping' as const,
   },
   {
-    pattern: /\$(\d+(?:\.\d{2})?)\s*(?:per|\/)\s*night\b/gi,
+    pattern: /\$(\d+(?:\.\d{2})?)\s*(?:per|\/|a)\s*night\b/gi,
     label: 'nightly rate',
     feeType: 'camping' as const,
   },
   {
     pattern: /\bcamping fees?\b[^.$]{0,40}\$(\d+(?:\.\d{2})?)/gi,
     label: 'camping fee',
+    feeType: 'camping' as const,
+  },
+  {
+    pattern: /\bstandard campsites?:\s*\$(\d+(?:\.\d{2})?)/gi,
+    label: 'standard campsite rate',
     feeType: 'camping' as const,
   },
   {
@@ -114,7 +119,7 @@ const EXTRA_VEHICLE_BEFORE_AMOUNT = new RegExp(
   'i',
 )
 const EXTRA_VEHICLE_AFTER_AMOUNT = new RegExp(
-  String.raw`^\s*(?:(?:per|/)\s*night\s+)?(?:`
+  String.raw`^\s*(?:(?:per|/|a)\s*night\s+)?(?:`
   + String.raw`(?:will be charged\s+)?(?:for|per)\s+(?:(?:each|every|an?|the)\s+)?${EXTRA_VEHICLE}(?!\s*[-–—:]?\s*\$)`
   + String.raw`|\(${EXTRA_VEHICLE}(?:\s+(?:fee|charge))?\))`,
   'i',
@@ -337,6 +342,9 @@ export function buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrou
   if (rankedCampgrounds.length > 0) {
     lines.push('')
     lines.push('Campgrounds ranked by lowest verified camping/site fee (official data only):')
+    lines.push(
+      'This ranking covers only campgrounds whose official pages state a fee, so say that other campgrounds may cost less. It ignores location and amenities: before naming one, check that it fits the rest of the question.',
+    )
     rankedCampgrounds.forEach((entry, index) => {
       lines.push(
         `${index + 1}. ${entry.campgroundName} — $${entry.lowestCampingFeeUsd.toFixed(2)} (${entry.feeLabel}) — ${entry.sourceName}`,

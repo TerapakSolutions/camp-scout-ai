@@ -309,12 +309,13 @@ export async function generateGroundedAnswer({
     ? buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrounds)
     : ''
 
-  const verifiedSection = elevationQuestion ? buildVerifiedElevationPromptSection(campgroundId) : ''
+  const elevationSection = elevationQuestion ? buildVerifiedElevationPromptSection(campgroundId) : ''
+  // Both are outside maxContextTokens: after the documents, the limit cut the prices off.
+  const verifiedSection = [elevationSection, pricingSection].filter(Boolean).join('\n\n')
   const context = buildRetrievalContext({
     question: trimmedQuestion,
     results: relevantResults,
     maxContextTokens,
-    pricingSection,
     verifiedSection,
   })
 
@@ -357,7 +358,7 @@ export async function generateGroundedAnswer({
   // retrieved page (Donner's) stays listed once, as that page.
   const retrievedSources = deduplicateSourcesByUrl(context.sources)
   const listedUrls = new Set(retrievedSources.map((source) => source.sourceUrl))
-  const elevationSources = verifiedSection
+  const elevationSources = elevationSection
     ? selectElevationEntries(campgroundId).filter((entry) => !listedUrls.has(entry.sourceUrl)).map((entry) => ({
       sourceName: entry.sourceName,
       sourceUrl: entry.sourceUrl,

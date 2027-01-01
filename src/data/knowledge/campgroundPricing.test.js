@@ -155,6 +155,17 @@ describe('campgroundPricing', () => {
     expect(ranked[1].campgroundId).toBe('sample-campground')
   })
 
+  it.each([
+    // Emerald Bay (rules) and Samuel P. Taylor (description), as their pages write them.
+    ['Campsites are $35 a night. Firewood is $10 a bundle and ice is $5 - cash only.', [35]],
+    ['Senior: $7.00 per vehicle (ages 62+) Standard Campsites: $35 Senior Campsite Rate: $33 The following', [35]],
+    ['Additional vehicles are $10 a night.', []],
+    ['Campsites are $35 a night, $10 a night for each extra vehicle.', [35]],
+  ])('reads the campsite rate in "%s"', (content, expected) => {
+    const camping = extractFeesFromContent(content).filter((fee) => fee.feeType === 'camping')
+    expect(camping.map((fee) => fee.amountUsd)).toEqual(expected)
+  })
+
   it('requires at least two campgrounds with camping fees for cheapest comparison', () => {
     expect(hasSufficientPricingForCheapestComparison([])).toBe(false)
     expect(hasSufficientPricingForCheapestComparison([
