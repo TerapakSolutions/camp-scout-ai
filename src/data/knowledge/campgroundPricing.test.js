@@ -66,6 +66,15 @@ describe('campgroundPricing', () => {
       ['Campsites are $35 per night, additional vehicles $10 per night.', [35]],
       ['Extra vehicle, $10 per night. Campsites: $35 per night.', [35]],
       ['Camping fee for a second vehicle is $10.', []],
+      ['Campsites: $35 per night. $10 per night (additional vehicle).', [35]],
+      ['$10 per night, extra vehicle.', []],
+      ['$10 per night extra vehicle fee.', []],
+      ['$10 per night will be charged for additional vehicles.', []],
+      ['2nd vehicle $10 per night', []],
+      ['Additional Vehicles (limit 1, if space permits): $10 per night', []],
+      ['Additional vehicles; $8 per night', []],
+      ['Extra vehicles: $8 - $10 per night', []],
+      ['Site fee is $10 per night per extra vehicle.', []],
     ])('reads only the campsite rate from "%s"', (content, expected) => {
       expect(campingAmounts(content)).toEqual(expected)
     })
@@ -76,9 +85,28 @@ describe('campgroundPricing', () => {
       ['Extra vehicles cost $10, campsites are $35 per night.', [35]],
       ['With an extra vehicle allowed, campsites are $35 per night.', [35]],
       ['Campsites are $35 per night. For each additional vehicle, see the kiosk.', [35]],
+      ['RV sites (extra vehicle included) $35 per night.', [35]],
+      ['Second vehicle free, $35 per night.', [35]],
+      ['Campsite with extra vehicle parking - $35 per night', [35]],
+      ['No additional vehicles allowed Campsites $35 per night', [35]],
+      ['Extra vehicle parking available Tent sites $35 per night', [35]],
+      ['Extra large car camping sites $35 per night', [35]],
+      ['Camping fees include one additional vehicle: $35', [35]],
+      ['Site fee including a second vehicle is $35.', [35]],
+      ['Campsites are $35 per night (extra vehicle $10).', [35]],
+      ['Campsites are $35 per night (additional vehicle included).', [35]],
     ])('still reads the campsite rate from "%s"', (content, expected) => {
       expect(campingAmounts(content)).toEqual(expected)
     })
+
+    it.each(['Second vehicle $10 per night.', 'Additional vehicle fee is $10 per night.'])(
+      'lists the one charge in "%s" once',
+      (content) => {
+        expect(extractFeesFromContent(content)).toEqual([
+          expect.objectContaining({ amountUsd: 10, feeType: 'supplemental' }),
+        ])
+      },
+    )
   })
 
   it('ranks campgrounds by lowest verified camping fee', () => {

@@ -101,10 +101,23 @@ const SUPPLEMENTAL_FEE_RULES = [
   },
 ]
 
-// "$10 per night" can be the charge for an extra vehicle, not the campsite. These read the words just
-// before and just after the amount, within the same phrase.
-const EXTRA_VEHICLE_BEFORE_AMOUNT = /\b(?:additional|extra|second)\b[^.,;$]{0,40}\b(?:vehicles?|cars?)\b[^.,;$]{0,30},?\s*$/i
-const EXTRA_VEHICLE_AFTER_AMOUNT = /^\s*(?:for|per)\s+(?:each\s+|every\s+|an?\s+|the\s+)?(?:additional|extra|second)\s+(?:vehicle|car)/i
+// "$10 per night" can be the charge for an extra vehicle, not the campsite. An amount counts as a vehicle
+// charge only when nothing but linking words or punctuation ("are", "will be charged", "-") joins the two.
+// Any other word between them ("free", "included", "allowed") leaves the amount as a campsite rate.
+const EXTRA_VEHICLE = String.raw`(?:additional|extra|second|2nd)\s+(?:[a-z]+\s+){0,3}?(?:vehicles?|cars?)\b`
+const EXTRA_VEHICLE_BEFORE_AMOUNT = new RegExp(
+  String.raw`(?<!\binclud(?:e|es|ing)\s+(?:(?:a|an|one|each)\s+)?)\b${EXTRA_VEHICLE}`
+  + String.raw`(?:\s+(?:fees?|charges?))?(?:\s*\([^)$]{0,50}\))?`
+  + String.raw`(?:\s|[-–—:;,]|\b(?:is|are|will|be|charged|costs?|at|an|a|additional|extra)\b)*`
+  + String.raw`(?:\$\d+(?:\.\d{2})?\s*(?:-|–|to)\s*)?$`,
+  'i',
+)
+const EXTRA_VEHICLE_AFTER_AMOUNT = new RegExp(
+  String.raw`^\s*(?:(?:per|/)\s*night\s*)?(?:`
+  + String.raw`(?:will be charged\s+)?(?:for|per)\s+(?:(?:each|every|an?|the)\s+)?${EXTRA_VEHICLE}`
+  + String.raw`|[,(]?\s*${EXTRA_VEHICLE}(?:\s+(?:fee|charge))?\s*(?:[).;]|$))`,
+  'i',
+)
 
 function isExtraVehicleCharge(content: string, match: RegExpExecArray): boolean {
   const amountIndex = match.index + match[0].lastIndexOf('$')
@@ -171,7 +184,11 @@ export function extractFeesFromContent(content) {
   const dayUseFees = DAY_USE_FEE_RULES.flatMap((rule) => extractFeesWithRule(normalizedContent, rule))
   const supplementalFees = SUPPLEMENTAL_FEE_RULES.flatMap((rule) => extractFeesWithRule(normalizedContent, rule))
 
-  return [...campingFees, ...dayUseFees, ...supplementalFees]
+  // Two rules can read one vehicle charge ("Second vehicle $10 per night"), so list each amount once.
+  const vehicleFees = [...supplementalFees, ...campingFees.filter((fee) => fee.feeType === 'supplemental')]
+    .filter((fee, index, all) => all.findIndex((other) => other.amountUsd === fee.amountUsd) === index)
+
+  return [...campingFees.filter((fee) => fee.feeType === 'camping'), ...dayUseFees, ...vehicleFees]
 }
 
 /**
