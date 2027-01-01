@@ -8,11 +8,12 @@ import { isReserveCalifornia, liveAvailabilitySource } from '../utils/liveAvaila
  * - With a `campground` we can read (Recreation.gov): `compact` shows a green
  *   "Live availability" label; the full form renders nothing, because the page shows the
  *   availability itself (LiveAvailability).
- * - With a `campground` we cannot read (California state parks, operator sites): says so.
+ * - With a `campground` we cannot read (California state parks, operator sites): says so. The full
+ *   form renders nothing if its sites are only first come, first served.
  * - With no `campground` (the list page): one line on what is and is not connected.
  *   `needsSignIn` adds that open nights need a session.
  *
- * @param {{ campground?: { id: string, reservationUrl?: string | null } | null, compact?: boolean, needsSignIn?: boolean }} props
+ * @param {{ campground?: { id: string, reservationUrl?: string | null, whenToBook?: { window?: string } } | null, compact?: boolean, needsSignIn?: boolean }} props
  */
 export default function AvailabilityNotice({ campground = null, compact = false, needsSignIn = false }) {
   if (!campground) {
@@ -51,6 +52,9 @@ export default function AvailabilityNotice({ campground = null, compact = false,
   }
 
   if (live) return null
+
+  // Only first come, first served: there are no openings to check online.
+  if (campground.whenToBook && !campground.whenToBook.window) return null
 
   return (
     <div

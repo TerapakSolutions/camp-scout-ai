@@ -20,6 +20,7 @@ describe('campgroundSchema', () => {
       'mapUrl',
       'mapSourceName',
       'mapKind',
+      'whenToBook',
     ])
   })
 

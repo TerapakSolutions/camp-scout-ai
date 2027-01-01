@@ -7,6 +7,7 @@ import { isWatchable, parseRecGovCampgroundId } from '../utils/recgov.js'
 import { fetchCampgroundPhoto, type CampgroundPhoto } from '../api/campgroundMediaClient.js'
 import WatchCreateForm from '../components/WatchCreateForm.js'
 import CampgroundMapLink from '../components/CampgroundMapLink'
+import CampgroundWhenToBook from '../components/CampgroundWhenToBook'
 import { trackEvent } from '../analytics/events'
 import AvailabilityNotice from '../components/AvailabilityNotice'
 import LiveAvailability from '../components/LiveAvailability.js'
@@ -312,6 +313,7 @@ export default function CampgroundDetailPage() {
           </a>
           <CampgroundMapLink campground={campground} />
         </div>
+        <CampgroundWhenToBook campground={campground} />
       </section>
 
       {!isAuthenticated && isWatchable(campground.reservationUrl) && (
