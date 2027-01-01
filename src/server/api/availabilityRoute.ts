@@ -57,10 +57,10 @@ const TIME_ZONE = 'America/Los_Angeles'
  * Recreation.gov only, for now: one request returns a whole month.
  *  - ReserveCalifornia refuses requests from our server.
  *  - The Flybook adapter makes one spaced request per NIGHT, far too slow for a page load.
- * Both stay watchable where the watcher supports them.
+ * Watches on both are off by default too (see watchRoute.ts).
  */
 type LivePlatform = 'recgov'
-const WATCH_ONLY_PLATFORMS = new Set(['reservecalifornia', 'flybook'])
+const NO_LIVE_PAGE_PLATFORMS = new Set(['reservecalifornia', 'flybook'])
 
 export interface AvailabilityResponse extends AvailabilitySummary {
   platform: LivePlatform
@@ -242,7 +242,7 @@ export async function handleAvailabilityRoute(
   const today = pacificDate(now)
   const month = params.get('month') ?? today.slice(0, 7)
 
-  if (WATCH_ONLY_PLATFORMS.has(platform)) {
+  if (NO_LIVE_PAGE_PLATFORMS.has(platform)) {
     sendJson(res, 400, {
       error: 'Live availability is not available for this booking site yet.',
       code: 'platform_unavailable',

@@ -154,8 +154,8 @@ export default function CampgroundsPage() {
             <div>
               <h3 className="text-lg font-semibold">Never miss a cancellation</h3>
               <p className="mt-1 max-w-2xl text-sm text-green-50">
-                Fully booked? Pick your dates and set a watch. It works for Recreation.gov campgrounds
-                and Sly Park. We&apos;ll ping your phone the moment a spot frees up, with a tap-to-book
+                Fully booked? Pick your dates and set a watch. It works for Recreation.gov
+                campgrounds. We&apos;ll ping your phone the moment a spot frees up, with a tap-to-book
                 link. Weekends-only if you like.{isAuthenticated ? '' : ' Sign in to set one up.'}
               </p>
             </div>

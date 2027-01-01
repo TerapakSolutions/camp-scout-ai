@@ -203,6 +203,27 @@ describe('CampgroundDetailPage', () => {
     expect(screen.queryByRole('link', { name: /Book site/ })).not.toBeInTheDocument()
   })
 
+  describe.each([
+    ['signed in', true],
+    ['signed out', false],
+  ])('%s: watching for cancellations', (_state, signedIn) => {
+    beforeEach(() => {
+      if (!signedIn) delete window.__CAMP_SCOUT_RUNTIME__
+    })
+
+    it('is offered for a Recreation.gov campground', async () => {
+      renderDetail('yosemite-upper-pines')
+      expect(await screen.findByRole('heading', { name: 'Watch for cancellations' })).toBeInTheDocument()
+    })
+
+    it('is not offered for Sly Park, whose booking system we cannot read', async () => {
+      renderDetail('sly-park')
+      expect(await screen.findByRole('heading', { name: /Sly Park Recreation Area/ })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Watch for cancellations' })).not.toBeInTheDocument()
+      expect(screen.queryByText(/watch this campground/i)).not.toBeInTheDocument()
+    })
+  })
+
   it('shows not found for unknown id', async () => {
     renderDetail('unknown-campground')
     // Not curated -> tries the Recreation.gov-imported set (empty in tests),

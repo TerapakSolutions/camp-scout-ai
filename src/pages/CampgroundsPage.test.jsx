@@ -196,7 +196,8 @@ describe('CampgroundsPage promises', () => {
     await renderAs(user)
 
     const banner = screen.getByText(/Fully booked\?/)
-    expect(banner).toHaveTextContent('Recreation.gov campgrounds and Sly Park')
+    expect(banner).toHaveTextContent('It works for Recreation.gov campgrounds.')
+    expect(banner).not.toHaveTextContent(/Sly Park/)
     expect(banner).not.toHaveTextContent(/any campground/i)
   })
 
