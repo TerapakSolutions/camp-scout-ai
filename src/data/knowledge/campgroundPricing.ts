@@ -101,6 +101,17 @@ const SUPPLEMENTAL_FEE_RULES = [
   },
 ]
 
+// "$10 per night" can be the charge for an extra vehicle, not the campsite. These read the words just
+// before and just after the amount, within the same phrase.
+const EXTRA_VEHICLE_BEFORE_AMOUNT = /\b(?:additional|extra|second)\b[^.,;$]{0,40}\b(?:vehicles?|cars?)\b[^.,;$]{0,30},?\s*$/i
+const EXTRA_VEHICLE_AFTER_AMOUNT = /^\s*(?:for|per)\s+(?:each\s+|every\s+|an?\s+|the\s+)?(?:additional|extra|second)\s+(?:vehicle|car)/i
+
+function isExtraVehicleCharge(content: string, match: RegExpExecArray): boolean {
+  const amountIndex = match.index + match[0].lastIndexOf('$')
+  return EXTRA_VEHICLE_BEFORE_AMOUNT.test(content.slice(Math.max(0, amountIndex - 120), amountIndex))
+    || EXTRA_VEHICLE_AFTER_AMOUNT.test(content.slice(match.index + match[0].length))
+}
+
 /**
  * @param {string} content
  * @param {string} matchText
@@ -130,10 +141,11 @@ function extractFeesWithRule(content, rule) {
   while (match) {
     const amountUsd = Number.parseFloat(match[1])
     if (Number.isFinite(amountUsd) && amountUsd > 0) {
+      const isExtraVehicle = rule.feeType === 'camping' && isExtraVehicleCharge(content, match)
       fees.push({
         amountUsd,
-        label: rule.label,
-        feeType: rule.feeType,
+        label: isExtraVehicle ? 'additional vehicle fee' : rule.label,
+        feeType: isExtraVehicle ? 'supplemental' : rule.feeType,
         excerpt: buildFeeExcerpt(content, match[0]),
       })
     }

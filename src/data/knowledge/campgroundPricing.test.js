@@ -6,6 +6,7 @@ import {
   rankCampgroundsByCampingFee,
   sortResultsForPriceQuestion,
 } from './campgroundPricing'
+import { getAllKnowledgeDocuments } from './documents'
 
 describe('campgroundPricing', () => {
   it('extracts explicit camping site fees from reservation content', () => {
@@ -30,6 +31,54 @@ describe('campgroundPricing', () => {
       expect.objectContaining({ amountUsd: 10, feeType: 'day_use', label: 'day-use fee' }),
     ])
     expect(fees.some((fee) => fee.feeType === 'camping')).toBe(false)
+  })
+
+  describe('extra-vehicle charges', () => {
+    const campingAmounts = (content) => extractFeesFromContent(content)
+      .filter((fee) => fee.feeType === 'camping')
+      .map((fee) => fee.amountUsd)
+    const officialText = (campgroundId) => getAllKnowledgeDocuments()
+      .filter((document) => document.campgroundId === campgroundId)
+      .map((document) => document.content)
+      .join('\n')
+
+    it("keeps McArthur-Burney Falls at its campsite rate, not its extra-vehicle charge", () => {
+      const fees = extractFeesFromContent(officialText('mcarthur-burney-falls'))
+
+      expect(campingAmounts(officialText('mcarthur-burney-falls'))).toEqual([35])
+      expect(fees).toContainEqual(
+        expect.objectContaining({ amountUsd: 10, feeType: 'supplemental', label: 'additional vehicle fee' }),
+      )
+    })
+
+    it('gives Clear Lake no nightly rate, because its page states only the extra-vehicle charge', () => {
+      const fees = extractFeesFromContent(officialText('clear-lake-sp'))
+
+      expect(campingAmounts(officialText('clear-lake-sp'))).toEqual([])
+      expect(fees).toContainEqual(
+        expect.objectContaining({ amountUsd: 8, feeType: 'supplemental', label: 'additional vehicle fee' }),
+      )
+    })
+
+    it.each([
+      ['Fees are $35 per night. Extra vehicles are $10 per night each.', [35]],
+      ['Campsites are $35 per night plus $10 per night for each additional vehicle.', [35]],
+      ['Campsites are $35 per night, additional vehicles $10 per night.', [35]],
+      ['Extra vehicle, $10 per night. Campsites: $35 per night.', [35]],
+      ['Camping fee for a second vehicle is $10.', []],
+    ])('reads only the campsite rate from "%s"', (content, expected) => {
+      expect(campingAmounts(content)).toEqual(expected)
+    })
+
+    it.each([
+      ['Sites are $35 per night and include one vehicle.', [35]],
+      ['An additional vehicle is allowed. Campsites are $35 per night.', [35]],
+      ['Extra vehicles cost $10, campsites are $35 per night.', [35]],
+      ['With an extra vehicle allowed, campsites are $35 per night.', [35]],
+      ['Campsites are $35 per night. For each additional vehicle, see the kiosk.', [35]],
+    ])('still reads the campsite rate from "%s"', (content, expected) => {
+      expect(campingAmounts(content)).toEqual(expected)
+    })
   })
 
   it('ranks campgrounds by lowest verified camping fee', () => {
