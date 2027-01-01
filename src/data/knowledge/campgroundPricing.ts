@@ -3,6 +3,8 @@
  * Never estimates or invents fees — only parses amounts explicitly present in text.
  */
 
+import { getCampgroundById } from '../campgroundData.js'
+import { getAllKnowledgeDocuments } from './documents.js'
 import type { RetrievalResult } from './knowledgeRetrieval.js'
 
 export type CampgroundFeeType = 'camping' | 'day_use' | 'supplemental' | 'fine'
@@ -49,13 +51,18 @@ const CAMPING_FEE_RULES = [
     feeType: 'camping' as const,
   },
   {
-    pattern: /\$(\d+(?:\.\d{2})?)\s*(?:per|\/)\s*night\b/gi,
+    pattern: /\$(\d+(?:\.\d{2})?)\s*(?:per|\/|a)\s*night\b/gi,
     label: 'nightly rate',
     feeType: 'camping' as const,
   },
   {
     pattern: /\bcamping fees?\b[^.$]{0,40}\$(\d+(?:\.\d{2})?)/gi,
     label: 'camping fee',
+    feeType: 'camping' as const,
+  },
+  {
+    pattern: /\bstandard campsites?:\s*\$(\d+(?:\.\d{2})?)/gi,
+    label: 'standard campsite rate',
     feeType: 'camping' as const,
   },
   {
@@ -114,7 +121,7 @@ const EXTRA_VEHICLE_BEFORE_AMOUNT = new RegExp(
   'i',
 )
 const EXTRA_VEHICLE_AFTER_AMOUNT = new RegExp(
-  String.raw`^\s*(?:(?:per|/)\s*night\s+)?(?:`
+  String.raw`^\s*(?:(?:per|/|a)\s*night\s+)?(?:`
   + String.raw`(?:will be charged\s+)?(?:for|per)\s+(?:(?:each|every|an?|the)\s+)?${EXTRA_VEHICLE}(?!\s*[-–—:]?\s*\$)`
   + String.raw`|\(${EXTRA_VEHICLE}(?:\s+(?:fee|charge))?\))`,
   'i',
@@ -231,6 +238,19 @@ export function extractCampgroundPricingFromResults(results) {
 }
 
 /**
+ * Prices from every knowledge document, for a ranking: retrieval keeps only some documents, so
+ * ranking those left out campgrounds whose rate we have.
+ */
+export function extractAllCampgroundPricing(): CampgroundPricingRecord[] {
+  return extractCampgroundPricingFromResults(getAllKnowledgeDocuments().map((document) => ({
+    document,
+    sourceUrl: document.sourceUrl,
+    sourceName: document.sourceName,
+    campgroundName: getCampgroundById(document.campgroundId)?.name,
+  })))
+}
+
+/**
  * Ranks campgrounds by lowest verified nightly/site camping fee.
  * Only campgrounds with explicit camping fee amounts are included.
  * @param {CampgroundPricingRecord[]} records
@@ -318,13 +338,13 @@ export function sortResultsForPriceQuestion(results) {
  * @returns {string}
  */
 export function buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrounds = []) {
-  if (pricingRecords.length === 0) {
-    return ''
-  }
+  const lines = []
 
-  const lines = [
-    'Verified pricing extracted from official sources (do not add amounts not listed here):',
-  ]
+  if (pricingRecords.length > 0) {
+    lines.push(
+      'Verified pricing extracted from official sources. This list can be incomplete: you may also quote an amount stated in the excerpts below, for what the page says it covers. Never state any other amount.',
+    )
+  }
 
   for (const record of pricingRecords) {
     for (const fee of record.fees) {
@@ -335,8 +355,11 @@ export function buildVerifiedPricingPromptSection(pricingRecords, rankedCampgrou
   }
 
   if (rankedCampgrounds.length > 0) {
-    lines.push('')
+    if (lines.length > 0) lines.push('')
     lines.push('Campgrounds ranked by lowest verified camping/site fee (official data only):')
+    lines.push(
+      'This ranking covers only the campgrounds whose campsite rate is stated in our official sources, so say that other campgrounds may cost less. A campground not listed in this ranking has no campsite rate on file: if the question names one, say so. Campgrounds with the same rate are tied: name them all. The ranking ignores location and amenities: before naming one, check that it fits the rest of the question.',
+    )
     rankedCampgrounds.forEach((entry, index) => {
       lines.push(
         `${index + 1}. ${entry.campgroundName} — $${entry.lowestCampingFeeUsd.toFixed(2)} (${entry.feeLabel}) — ${entry.sourceName}`,

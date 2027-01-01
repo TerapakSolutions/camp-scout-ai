@@ -89,7 +89,7 @@ export function getQueryIntent(query) {
  * @returns {boolean}
  */
 export function isPriceQuestion(normalizedQuery) {
-  return /\b(fee|fees|cost|price|pricing|rate|rates|how much|cheapest|least expensive|lowest cost|lowest price|most affordable|afford|nightly|per night)\b/i.test(
+  return /\b(fee|fees|cost|price|pricing|rate|rates|how much|cheapest|cheaper|least expensive|lowest cost|lowest price|most affordable|afford|nightly|per night)\b/i.test(
     normalizedQuery,
   )
 }
