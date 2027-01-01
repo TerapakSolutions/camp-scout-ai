@@ -20,6 +20,10 @@ export interface DisplayCampground {
   notes: string
   tags: string[]
   lastVerifiedAt: string
+  /** The operator's own map (curated campgrounds only). See campgroundSchema.js. */
+  mapUrl?: string
+  mapSourceName?: string
+  mapKind?: 'park'
   /** Coordinates (present on RIDB-imported campgrounds; used for distance filter). */
   latitude?: number | null
   longitude?: number | null

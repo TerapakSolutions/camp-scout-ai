@@ -31,6 +31,9 @@ export const CAMPGROUND_FIELDS = [
   'tags',
   'sources',
   'images',
+  'mapUrl',
+  'mapSourceName',
+  'mapKind',
 ]
 
 /**
@@ -69,6 +72,9 @@ export const CAMPGROUND_FIELDS = [
  * @property {string[]} tags - Searchable tags (e.g. "state-park", "redwoods")
  * @property {CampgroundSource[]} [sources] - Optional multi-authority source configuration
  * @property {CampgroundImage[]} [images] - Optional official or source-backed images
+ * @property {string} [mapUrl] - HTTPS link to the operator's own map. Link only; never copy the map
+ * @property {string} [mapSourceName] - Who publishes the map. Required with mapUrl
+ * @property {'park'} [mapKind] - Set when the map shows the whole park and has no campsites on it
  */
 
 /**
@@ -192,5 +198,17 @@ export function isValidCampground(campground) {
     if (new Set(priorities).size !== priorities.length) return false
   }
 
-  return true
+  return hasValidMap(campground)
+}
+
+/** A map needs both a link and a source, or neither. */
+function hasValidMap({ mapUrl, mapSourceName, mapKind }) {
+  if (mapUrl === undefined) return mapSourceName === undefined && mapKind === undefined
+  if (typeof mapSourceName !== 'string' || mapSourceName.trim() === '') return false
+  if (mapKind !== undefined && mapKind !== 'park') return false
+  try {
+    return new URL(mapUrl).protocol === 'https:'
+  } catch {
+    return false
+  }
 }

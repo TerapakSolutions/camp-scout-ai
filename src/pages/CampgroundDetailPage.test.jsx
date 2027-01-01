@@ -224,6 +224,21 @@ describe('CampgroundDetailPage', () => {
     })
   })
 
+  it.each([
+    ['sly-park', 'Campground map (El Dorado Irrigation District)', 'https://www.eid.org/recreation/park-maps'],
+    [
+      'mount-tamalpais-pantoll',
+      'Park map (California State Parks)',
+      'https://www.parks.ca.gov/pages/471/files/MtTamalpais_Infosheet_11x17_FINAL.pdf',
+    ],
+  ])('links to the official map for %s beside the reservation link', async (id, name, href) => {
+    delete window.__CAMP_SCOUT_RUNTIME__
+    renderDetail(id)
+    const link = await screen.findByRole('link', { name })
+    expect(link).toHaveAttribute('href', href)
+    expect(link.parentElement).toContainElement(screen.getByRole('link', { name: 'Reservation portal' }))
+  })
+
   it('shows not found for unknown id', async () => {
     renderDetail('unknown-campground')
     // Not curated -> tries the Recreation.gov-imported set (empty in tests),
