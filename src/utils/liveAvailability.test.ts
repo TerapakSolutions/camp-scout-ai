@@ -9,7 +9,7 @@ describe('liveAvailabilitySource', () => {
   })
 
   it('has no source for a state park, a Flybook campground, an operator site, or nothing', () => {
-    // Sly Park (Flybook) is watchable, but its adapter needs one request per night.
+    // Sly Park's booking system is not one we can read.
     expect(liveAvailabilitySource({ id: 'sly-park', reservationUrl: 'https://www.eid.org/' })).toBeNull()
     expect(liveAvailabilitySource({ id: 'van-damme-sp', reservationUrl: 'https://www.reservecalifornia.com/' })).toBeNull()
     expect(liveAvailabilitySource({ id: 'x', reservationUrl: null })).toBeNull()

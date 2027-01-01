@@ -223,6 +223,15 @@ export async function handleWatchRoutes(
           })
           return true
         }
+        // Sly Park, the only Flybook campground, moved its bookings to another system. Its Flybook
+        // account still answers, with nothing open, so a watch would look healthy and never alert.
+        if (platform === 'flybook' && process.env.FLYBOOK_ENABLED !== 'true') {
+          sendJson(res, 400, {
+            error:
+              'We can’t watch this campground: its booking system is not connected. Recreation.gov campgrounds work.',
+          })
+          return true
+        }
         if (!facilityId || !campgroundName || !DATE_RE.test(startDate) || !DATE_RE.test(endDate)) {
           sendJson(res, 400, {
             error:

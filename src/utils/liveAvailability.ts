@@ -6,8 +6,8 @@
  *   a whole month.
  * - ReserveCalifornia (California state parks): not available. Their provider refuses requests
  *   from our server, so those campgrounds return null here.
- * - The Flybook (Sly Park): not available on a page. Its adapter makes one request per NIGHT,
- *   spaced out, so a month takes far too long for a page load. Watches still cover it.
+ * - The Flybook: not available on a page. Its adapter makes one request per NIGHT, spaced out, so
+ *   a month takes far too long for a page load. Its watches are off too (see watchRoute.ts).
  */
 import { parseRecGovCampgroundId } from './recgov.js'
 

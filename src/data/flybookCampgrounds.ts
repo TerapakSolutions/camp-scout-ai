@@ -1,4 +1,9 @@
 /**
+ * Sly Park moved its bookings off The Flybook, whose account now shows no open sites on any
+ * date, so a watch on it would never alert. No page offers these watches and the watch API refuses
+ * them (see FLYBOOK_ENABLED in watchRoute.ts). The mapping below stays for the analytics ID of a
+ * watch (watchCampgroundId.ts).
+ *
  * Campgrounds whose reservations run on The Flybook (go.theflybook.com) rather
  * than Recreation.gov. Unlike recgov (whose facility id is parseable from the
  * campground's reservationUrl), a Flybook campground's watch identity is the
@@ -25,9 +30,4 @@ export const FLYBOOK_CAMPGROUNDS: Record<string, FlybookWatchConfig> = {
     facilityId: '356',
     entityId: '7769c097-a91b-48f8-b916-6edfe28534b8',
   },
-}
-
-/** The Flybook watch config for a campground id, or null if it's not a Flybook site. */
-export function flybookConfigForCampground(campgroundId: string): FlybookWatchConfig | null {
-  return FLYBOOK_CAMPGROUNDS[campgroundId] ?? null
 }
