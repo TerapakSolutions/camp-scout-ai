@@ -24,4 +24,20 @@ describe('liveAvailabilitySource', () => {
     const upperPines = campgrounds.find((c) => c.id === 'yosemite-upper-pines')
     expect(liveAvailabilitySource(upperPines)?.facilityId).toBe('232447')
   })
+
+  // Found 2026-12-31: Jedediah Smith carried 232677, which is Poole Knobs in Tennessee, so its page
+  // showed that campground's openings. Gold Bluffs carried 232495, which does not exist. Before you
+  // add an id here, open its Recreation.gov page and check the campground's name.
+  it('reads live openings only from Recreation.gov pages that were opened and checked', () => {
+    const facilities = Object.fromEntries(
+      campgrounds
+        .map((c) => [c.id, liveAvailabilitySource(c)?.facilityId])
+        .filter(([, facilityId]) => facilityId),
+    )
+    expect(facilities).toEqual({
+      'lassen-manzanita-lake': '234039',
+      'yosemite-upper-pines': '232447',
+      'ice-house-reservoir': '232061',
+    })
+  })
 })
