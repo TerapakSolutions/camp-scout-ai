@@ -8,6 +8,7 @@ const EID = 'El Dorado Irrigation District'
 
 // Each map was opened and looked at on 2026-12-31. It shows the campground named in the entry, with
 // numbered sites, unless marked 'park': a map of the whole park that only marks the campground.
+// A campground with no official map is listed here as 'none'.
 const MAPS = {
   'emerald-bay-eagle-point': [`${PARKS}/506/files/EBSP_EaglePoint_CampgroundMap201605.pdf`, STATE],
   'van-damme-sp': [`${PARKS}/433/files/VanDamSBPDF.pdf`, STATE],
@@ -16,7 +17,8 @@ const MAPS = {
   'samuel-p-taylor': [`${PARKS}/469/files/SamuelPTaylor_CampgroundMap_093024_FINAL.pdf`, STATE],
   // The file name says Bale Grist Mill; the map is titled Bothe-Napa Valley (Ritchey Creek Campground).
   'bothe-napa-valley': [`${PARKS}/477/files/BaleGristMill_campground_yurts.pdf`, STATE],
-  // The "Campground Map" on the park's page is for Willow Creek and Pomo Canyon, not Bodega Dunes.
+  // The park's campground maps (on its page, and SonomaBodegaWillowPomo090616.pdf) show Willow Creek
+  // and Pomo Canyon, not Bodega Dunes.
   'sonoma-coast-bodega-dunes': [`${PARKS}/451/files/SonomaCoastSP_Infosheet_8.5x11_062526_FINAL.pdf`, STATE, 'park'],
   'castle-crags': [`${PARKS}/454/files/CastleCragsCampgroundMap2014.pdf`, STATE],
   'clear-lake-sp': [`${PARKS}/473/files/ClearLakeSP_CampMap2019.pdf`, STATE],
@@ -33,13 +35,17 @@ const MAPS = {
   'yosemite-upper-pines': ['https://www.nps.gov/yose/planyourvisit/images/pinescombined.jpg', NPS],
   'silver-lake-west': ['https://www.eid.org/home/showpublisheddocument/11071/636661274244400000', EID],
   'ice-house-reservoir': ['https://www.fs.usda.gov/media/121999', 'U.S. Forest Service'],
+  // EID's page of Sly Park maps: the numbered sites first, then the group and equestrian camps.
   'sly-park': ['https://www.eid.org/recreation/park-maps', EID],
 }
 
 describe('campground maps', () => {
   it('gives every campground the official map that was checked for it', () => {
     const actual = Object.fromEntries(
-      campgrounds.map((c) => [c.id, [c.mapUrl, c.mapSourceName, ...(c.mapKind ? [c.mapKind] : [])]]),
+      campgrounds.map((c) => [
+        c.id,
+        c.mapUrl ? [c.mapUrl, c.mapSourceName, ...(c.mapKind ? [c.mapKind] : [])] : 'none',
+      ]),
     )
     expect(actual).toEqual(MAPS)
   })
