@@ -43,6 +43,8 @@ describe('verified prices in the prompt', () => {
 
     expect(input).toMatch(/other campgrounds may cost less/i)
     expect(input).toMatch(/fits the rest of the question/i)
+    // Three campgrounds are $35.
+    expect(input).toMatch(/same rate are tied/i)
   })
 
   it('says a campground outside the ranking has no rate on file', async () => {
