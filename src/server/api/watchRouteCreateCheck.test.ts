@@ -107,11 +107,24 @@ describe('the check of the booking site when a watch is created', () => {
   })
 
   describe('a Flybook campground (Sly Park)', () => {
+    const SLY_PARK = { platform: 'flybook', facilityId: '356', campgroundName: 'Sly Park' }
+    let prevKey: string | undefined
+
+    // With a key set, the Flybook check really would call out, so "no call" means something.
+    beforeEach(() => {
+      prevKey = process.env.FLYBOOK_API_KEY_356
+      process.env.FLYBOOK_API_KEY_356 = 'dummy'
+    })
+    afterEach(() => {
+      if (prevKey === undefined) delete process.env.FLYBOOK_API_KEY_356
+      else process.env.FLYBOOK_API_KEY_356 = prevKey
+    })
+
     it.each([undefined, 'false', '1'])('is refused when FLYBOOK_ENABLED is %s: no call, nothing saved', async (value) => {
       if (value === undefined) delete process.env.FLYBOOK_ENABLED
       else process.env.FLYBOOK_ENABLED = value
       const ok = upstream()
-      const r = await create(ok.impl, { platform: 'flybook', facilityId: '356', campgroundName: 'Sly Park' })
+      const r = await create(ok.impl, SLY_PARK)
       expect(r.status).toBe(400)
       expect(r.json.error).toMatch(/Recreation\.gov campgrounds work/)
       expect(ok.calls).toHaveLength(0)
@@ -120,9 +133,37 @@ describe('the check of the booking site when a watch is created', () => {
       expect((await create(ok.impl)).status).toBe(201)
     })
 
-    it('can be watched again once it is turned on', async () => {
+    it('is checked and saved once it is turned on', async () => {
       const ok = upstream()
-      expect((await create(ok.impl, { platform: 'flybook', facilityId: '356' })).status).toBe(201)
+      expect((await create(ok.impl, SLY_PARK)).status).toBe(201)
+      expect(ok.calls).toEqual([expect.stringContaining('go.theflybook.com')])
+    })
+
+    it('cannot be resumed while it is off, but can still be paused', async () => {
+      const { json } = await create(upstream().impl, SLY_PARK)
+      delete process.env.FLYBOOK_ENABLED
+      const patch = async (status: string) => {
+        const req = Readable.from([Buffer.from(JSON.stringify({ status }))]) as unknown as IncomingMessage
+        req.method = 'PATCH'
+        req.url = `/api/watches/${json.watch.id}`
+        req.headers = { cookie: `${SESSION_COOKIE}=${signSession({ uid: USER, email: 'camper@example.com' })}` }
+        let code = 0
+        const res = {
+          writeHead(c: number) {
+            code = c
+            return res
+          },
+          setHeader() {},
+          end() {},
+        } as unknown as ServerResponse
+        await handleWatchRoutes(req, res, { now: () => NOW })
+        return code
+      }
+      expect(await patch('paused')).toBe(200)
+      expect(await patch('active')).toBe(400)
+      expect(saved()[0].status).toBe('paused')
+      process.env.FLYBOOK_ENABLED = 'true'
+      expect(await patch('active')).toBe(200)
     })
   })
 

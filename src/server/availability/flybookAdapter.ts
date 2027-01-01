@@ -1,7 +1,9 @@
 /**
  * The Flybook availability adapter (captured live against Sly Park / EID 2026-07-27).
  *
- * Sly Park (and other EID sites) reserve through The Flybook, NOT Recreation.gov.
+ * HISTORICAL: Sly Park took bookings through The Flybook when this was written. It has since moved
+ * to another system, so new Flybook watches are refused (FLYBOOK_ENABLED in api/watchRoute.ts).
+ *
  * The booking widget's availability endpoint:
  *
  *   POST https://go.theflybook.com/vX/lodging/RoomFinder

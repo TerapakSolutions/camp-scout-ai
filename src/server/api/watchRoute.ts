@@ -36,6 +36,19 @@ export interface WatchRouteDeps {
   now?: () => number
 }
 
+/**
+ * Flybook watches are off. Sly Park, the only Flybook campground, moved its bookings to another
+ * system. Its Flybook account still answers, with nothing open, so a watch would look healthy and
+ * never alert. 'true' reopens this API only: no page offers a Flybook watch.
+ *
+ * REMOVE WHEN: the park's new system is connected, or we learn that it can't be. Delete the Flybook
+ * adapter and its mapping with it.
+ * OWNER: Steve. REVIEW BY: 2027-03-31.
+ */
+const flybookWatchesOn = () => process.env.FLYBOOK_ENABLED === 'true'
+const FLYBOOK_OFF_MESSAGE =
+  'We can’t watch this campground: its booking system is not connected. Recreation.gov campgrounds work.'
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 /*
@@ -210,7 +223,7 @@ export async function handleWatchRoutes(
 
         if (platform !== 'recgov' && platform !== 'reservecalifornia' && platform !== 'flybook') {
           sendJson(res, 400, {
-            error: 'Only "recgov", "reservecalifornia" and "flybook" platforms are supported.',
+            error: 'This booking platform is not supported. Recreation.gov campgrounds work.',
           })
           return true
         }
@@ -223,13 +236,8 @@ export async function handleWatchRoutes(
           })
           return true
         }
-        // Sly Park, the only Flybook campground, moved its bookings to another system. Its Flybook
-        // account still answers, with nothing open, so a watch would look healthy and never alert.
-        if (platform === 'flybook' && process.env.FLYBOOK_ENABLED !== 'true') {
-          sendJson(res, 400, {
-            error:
-              'We can’t watch this campground: its booking system is not connected. Recreation.gov campgrounds work.',
-          })
+        if (platform === 'flybook' && !flybookWatchesOn()) {
+          sendJson(res, 400, { error: FLYBOOK_OFF_MESSAGE })
           return true
         }
         if (!facilityId || !campgroundName || !DATE_RE.test(startDate) || !DATE_RE.test(endDate)) {
@@ -395,6 +403,11 @@ export async function handleWatchRoutes(
         const patch: Record<string, unknown> = {}
         if (typeof body.status === 'string' && ['active', 'paused'].includes(body.status)) {
           patch.status = body.status
+        }
+        // Resuming is refused the same as creating. Pausing and deleting still work.
+        if (patch.status === 'active' && current.platform === 'flybook' && !flybookWatchesOn()) {
+          sendJson(res, 400, { error: FLYBOOK_OFF_MESSAGE })
+          return true
         }
         const minNights = parseMinNights(body.minNights)
         if (minNights === null) {

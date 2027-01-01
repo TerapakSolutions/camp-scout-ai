@@ -3,6 +3,7 @@
  * and the campground detail page (prefilled with that campground's name + URL,
  * URL hidden). Recreation.gov by default; a non-recgov platform (e.g. Flybook)
  * is driven directly by `platform` + `facilityId` (no URL, no recgov climate).
+ * No page passes those two now: Flybook watches are off (see FLYBOOK_ENABLED in watchRoute.ts).
  */
 import { useEffect, useState, type FormEvent } from 'react'
 
