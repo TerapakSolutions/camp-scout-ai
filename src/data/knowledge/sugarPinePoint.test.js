@@ -33,6 +33,7 @@ describe('Sugar Pine Point sources', () => {
     expect(documents.map((d) => d.content).join('').length).toBeLessThan(7000)
     const text = documents.map((d) => d.content).join(' ')
     expect(text).toMatch(/first come \/ first serve basis starting Oct 1st/)
+    expect(text).toMatch(/Fees include one vehicle\./)
     expect(text).toMatch(/Dogs not allowed on beaches or dirt trails/)
     expect(text).toMatch(/Reservations can be made 6 months in advance/)
   })
