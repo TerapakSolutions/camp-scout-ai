@@ -49,8 +49,7 @@ describe('the elevation table', () => {
     })
   })
 
-  it('leaves out Sugar Pine Point while its official link opens the wrong park', () => {
-    expect(campgrounds.find((c) => c.id === 'sugar-pine-point').sourceUrl).toBe('https://www.parks.ca.gov/?page_id=504')
+  it('leaves out Sugar Pine Point, whose official page gives no elevation', () => {
     expect(CAMPGROUND_ELEVATIONS.some((e) => e.campgroundId === 'sugar-pine-point')).toBe(false)
   })
 

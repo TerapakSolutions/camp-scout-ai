@@ -209,7 +209,7 @@ export const campgrounds = [
     id: 'sugar-pine-point',
     name: 'Sugar Pine Point Campground',
     region: 'Lake Tahoe',
-    sourceUrl: 'https://www.parks.ca.gov/?page_id=504',
+    sourceUrl: 'https://www.parks.ca.gov/?page_id=510',
     reservationUrl: 'https://www.reservecalifornia.com/park/724',
     mapUrl: 'https://www.parks.ca.gov/pages/510/files/sugar_pine_point_camp_map_110926.pdf',
     mapSourceName: 'California State Parks',
