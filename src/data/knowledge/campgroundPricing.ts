@@ -101,28 +101,30 @@ const SUPPLEMENTAL_FEE_RULES = [
   },
 ]
 
-// "$10 per night" can be the charge for an extra vehicle, not the campsite. An amount counts as a vehicle
-// charge only when nothing but linking words or punctuation ("are", "will be charged", "-") joins the two.
-// Any other word between them ("free", "included", "allowed") leaves the amount as a campsite rate.
+// "$10 per night" can be the charge for an extra vehicle, not the campsite. Before the amount, only linking
+// words, "fee"-type words, a short note in parentheses or the low end of a range may join the two; any other
+// word ("free", "allowed") leaves a campsite rate. After the amount, only "for/per extra vehicle" or
+// "(extra vehicle)" counts, and not when the vehicle has its own amount.
 const EXTRA_VEHICLE = String.raw`(?:additional|extra|second|2nd)\s+(?:[a-z]+\s+){0,3}?(?:vehicles?|cars?)\b`
 const EXTRA_VEHICLE_BEFORE_AMOUNT = new RegExp(
-  String.raw`(?<!\binclud(?:e|es|ing)\s+(?:(?:a|an|one|each)\s+)?)\b${EXTRA_VEHICLE}`
-  + String.raw`(?:\s+(?:fees?|charges?))?(?:\s*\([^)$]{0,50}\))?`
-  + String.raw`(?:\s|[-–—:;,]|\b(?:is|are|will|be|charged|costs?|at|an|a|additional|extra)\b)*`
+  String.raw`(?<!\b(?:includ(?:e|es|ed|ing)|with|without|holds?)\s+(?:up\s+to\s+)?(?:(?:an?|one|each|\d)\s+)?)\b${EXTRA_VEHICLE}`
+  + String.raw`(?:\s+(?:fees?|charges?|rates?))?(?:\s*\([^)$]{0,50}\))?`
+  + String.raw`(?:\s|[-–—:;,]|\bper site\b|\b(?:is|are|of|will|must|may|be|pay|charged|costs?|at|an|a|additional|extra)\b)*`
   + String.raw`(?:\$\d+(?:\.\d{2})?\s*(?:-|–|to)\s*)?$`,
   'i',
 )
 const EXTRA_VEHICLE_AFTER_AMOUNT = new RegExp(
-  String.raw`^\s*(?:(?:per|/)\s*night\s*)?(?:`
-  + String.raw`(?:will be charged\s+)?(?:for|per)\s+(?:(?:each|every|an?|the)\s+)?${EXTRA_VEHICLE}`
-  + String.raw`|[,(]?\s*${EXTRA_VEHICLE}(?:\s+(?:fee|charge))?\s*(?:[).;]|$))`,
+  String.raw`^\s*(?:(?:per|/)\s*night\s+)?(?:`
+  + String.raw`(?:will be charged\s+)?(?:for|per)\s+(?:(?:each|every|an?|the)\s+)?${EXTRA_VEHICLE}(?!\s*[-–—:]?\s*\$)`
+  + String.raw`|\(${EXTRA_VEHICLE}(?:\s+(?:fee|charge))?\))`,
   'i',
 )
 
 function isExtraVehicleCharge(content: string, match: RegExpExecArray): boolean {
   const amountIndex = match.index + match[0].lastIndexOf('$')
+  const matchEnd = match.index + match[0].length
   return EXTRA_VEHICLE_BEFORE_AMOUNT.test(content.slice(Math.max(0, amountIndex - 120), amountIndex))
-    || EXTRA_VEHICLE_AFTER_AMOUNT.test(content.slice(match.index + match[0].length))
+    || EXTRA_VEHICLE_AFTER_AMOUNT.test(content.slice(matchEnd, matchEnd + 120))
 }
 
 /**
