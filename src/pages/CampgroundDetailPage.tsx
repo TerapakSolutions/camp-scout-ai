@@ -6,6 +6,7 @@ import { isApiAvailable } from '../api/apiAuth.js'
 import { isWatchable, parseRecGovCampgroundId } from '../utils/recgov.js'
 import { fetchCampgroundPhoto, type CampgroundPhoto } from '../api/campgroundMediaClient.js'
 import WatchCreateForm from '../components/WatchCreateForm.js'
+import CampgroundMapLink from '../components/CampgroundMapLink'
 import { trackEvent } from '../analytics/events'
 import AvailabilityNotice from '../components/AvailabilityNotice'
 import LiveAvailability from '../components/LiveAvailability.js'
@@ -287,7 +288,7 @@ export default function CampgroundDetailPage() {
 
       <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm space-y-3">
         <h3 className="text-lg font-medium text-gray-900">Official Sources</h3>
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
           <a
             href={campground.sourceUrl}
             target="_blank"
@@ -309,6 +310,7 @@ export default function CampgroundDetailPage() {
             Reservation portal
             <FiExternalLink size={14} />
           </a>
+          <CampgroundMapLink campground={campground} />
         </div>
       </section>
 

@@ -17,6 +17,9 @@ describe('campgroundSchema', () => {
       'tags',
       'sources',
       'images',
+      'mapUrl',
+      'mapSourceName',
+      'mapKind',
     ])
   })
 
