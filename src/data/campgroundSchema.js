@@ -76,7 +76,7 @@ export const CAMPGROUND_FIELDS = [
  * @property {string} [mapUrl] - HTTPS link to the operator's own map. Link only; never copy the map
  * @property {string} [mapSourceName] - Who publishes the map. Required with mapUrl
  * @property {'park'} [mapKind] - Set when the map shows the whole park and has no campsites on it
- * @property {CampgroundBookingRule} [whenToBook] - Omit when no official page gives a booking rule
+ * @property {CampgroundBookingRule} [whenToBook] - Omit when official pages give no rule, or disagree
  */
 
 /**
@@ -231,8 +231,16 @@ function hasValidBookingRule(rule) {
   if (window === undefined && season === undefined) return false
   if (opensAt !== undefined && window === undefined) return false
   if ([window, opensAt, season].some((value) => value !== undefined && !isText(value))) return false
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(checkedOn) || Number.isNaN(Date.parse(checkedOn))) return false
-  return Array.isArray(sources) && sources.length > 0 && sources.every((source) => isText(source?.name) && isHttpsUrl(source.url))
+  if (!isCalendarDate(checkedOn)) return false
+  if (!Array.isArray(sources) || sources.length === 0) return false
+  if (new Set(sources.map((source) => source?.url)).size !== sources.length) return false
+  return sources.every((source) => isText(source?.name) && isHttpsUrl(source.url))
+}
+
+/** True for a real day written YYYY-MM-DD. Date.parse alone turns February 30 into March 2. */
+function isCalendarDate(value) {
+  const date = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
 function isHttpsUrl(value) {

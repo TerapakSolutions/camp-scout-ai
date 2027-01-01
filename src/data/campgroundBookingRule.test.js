@@ -31,7 +31,9 @@ describe('whenToBook schema', () => {
     ['a source that is not https', { ...rule, sources: [{ name: 'A', url: 'http://a.example/' }] }],
     ['no date checked', { ...rule, checkedOn: undefined }],
     ['a date in another format', { ...rule, checkedOn: '12/31/2026' }],
-    ['a date that does not exist', { ...rule, checkedOn: '2026-13-31' }],
+    ['a month that does not exist', { ...rule, checkedOn: '2026-13-31' }],
+    ['a day that does not exist', { ...rule, checkedOn: '2026-02-30' }],
+    ['the same source twice', { ...rule, sources: [proof.sources[0], proof.sources[0]] }],
   ])('rejects %s', (_name, value) => {
     expect(withRule(value)).toBe(false)
   })

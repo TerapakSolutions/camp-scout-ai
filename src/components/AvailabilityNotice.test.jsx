@@ -57,4 +57,15 @@ describe('AvailabilityNotice', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Live availability for Recreation.gov campgrounds')
     expect(screen.getByRole('status')).toHaveTextContent('California state parks are not connected yet')
   })
+
+  it('does not send people to check openings when sites are only first come, first served', () => {
+    const walkUp = { season: 'First come, first served', sources: [], checkedOn: '2026-12-31' }
+    const park = { id: 'x', reservationUrl: 'https://www.reservecalifornia.com/' }
+
+    const { container, rerender } = render(<AvailabilityNotice campground={{ ...park, whenToBook: walkUp }} />)
+    expect(container).toBeEmptyDOMElement()
+
+    rerender(<AvailabilityNotice campground={{ ...park, whenToBook: { ...walkUp, window: 'Book up to six months ahead' } }} />)
+    expect(screen.getByText(/use the reservation link below/i)).toBeInTheDocument()
+  })
 })

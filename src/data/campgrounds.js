@@ -77,8 +77,12 @@ export const campgrounds = [
     mapSourceName: 'California State Parks',
     whenToBook: {
       window: 'Book up to six months ahead',
-      season: 'Usually first come, first served from Labor Day to mid-May',
-      sources: [{ name: 'California State Parks', url: 'https://www.parks.ca.gov/?page_id=455' }],
+      season:
+        'Some sites are offered earlier in a free drawing; apply up to eight months ahead. Usually first come, first served from Labor Day to mid-May',
+      sources: [
+        { name: 'California State Parks', url: 'https://www.parks.ca.gov/?page_id=455' },
+        { name: 'Reservation drawing', url: 'https://www.parks.ca.gov/?page_id=31271' },
+      ],
       checkedOn: '2026-12-31',
     },
     amenities: ['Restrooms', 'Showers', 'Hiking trails', 'Falls viewing'],
@@ -262,7 +266,7 @@ export const campgrounds = [
     mapSourceName: 'California State Parks',
     whenToBook: {
       window: 'Book up to six months ahead',
-      sources: [{ name: 'California State Parks reservations', url: 'https://www.parks.ca.gov/reservations' }],
+      sources: [{ name: 'California State Parks', url: 'https://www.parks.ca.gov/?page_id=30552' }],
       checkedOn: '2026-12-31',
     },
     amenities: ['Restrooms', 'Showers', 'Museum', 'Lake access'],

@@ -10,7 +10,7 @@ const NPS = 'https://www.nps.gov'
 const RECGOV = 'https://www.recreation.gov/camping/campgrounds'
 
 // The owner approved this wording on 2026-12-31. Each page was read that day and says what the line says.
-// Six state parks' own pages give no window, so their line rests on the statewide reservations page.
+// Five state parks' pages give no window, so their line rests on the statewide reservations page.
 const APPROVED = {
   'yosemite-upper-pines': ['Opens five months ahead, on the 15th of each month at 7 a.m. Pacific.', `${NPS}/yose/planyourvisit/camping.htm`],
   'portola-redwoods': ['Opens six months ahead at 8 a.m. Pacific.', `${PARKS}539`],
@@ -19,7 +19,12 @@ const APPROVED = {
   'humboldt-redwoods-burlington': [SIX_MONTHS, `${PARKS}425`],
   'plumas-eureka': [SIX_MONTHS, `${PARKS}507`],
   'sonoma-coast-bodega-dunes': ['Book from six months to 48 hours ahead. After that, first come, first served at the park.', `${PARKS}451`],
-  'mcarthur-burney-falls': [`${SIX_MONTHS} Usually first come, first served from Labor Day to mid-May.`, `${PARKS}455`],
+  // The drawing page names this park. The owner approved this line on 2027-01-01.
+  'mcarthur-burney-falls': [
+    `${SIX_MONTHS} Some sites are offered earlier in a free drawing; apply up to eight months ahead. Usually first come, first served from Labor Day to mid-May.`,
+    `${PARKS}455`,
+    `${PARKS}31271`,
+  ],
   'sugar-pine-point': [`${SIX_MONTHS} First come, first served in winter, starting October 1.`, `${PARKS}510`],
   // The park service gives the season; the state's page for the same park gives the window.
   'redwood-gold-bluffs-beach': [`${SIX_MONTHS} First come, first served from early October to mid-May.`, `${PARKS}415`, `${NPS}/redw/planyourvisit/gold-bluffs-beach-campground.htm`],
@@ -28,7 +33,7 @@ const APPROVED = {
   'castle-crags': [WALK_UP, `${PARKS}454`],
   'mount-tamalpais-pantoll': [WALK_UP, `${PARKS}471`],
   'silver-lake-west': [WALK_UP, 'https://www.eid.org/recreation/silver-lake'],
-  'donner-memorial': [SIX_MONTHS, STATEWIDE],
+  'donner-memorial': [SIX_MONTHS, `${PARKS}30552`],
   'samuel-p-taylor': [SIX_MONTHS, STATEWIDE],
   'bothe-napa-valley': [SIX_MONTHS, STATEWIDE],
   'clear-lake-sp': [SIX_MONTHS, STATEWIDE],

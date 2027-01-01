@@ -9,7 +9,7 @@ const checkedDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', time
 
 /**
  * Says when to book, in our words, with the official pages it comes from and the date we read them.
- * Renders nothing when no official page gives a rule.
+ * Renders nothing when we have no confirmed rule.
  */
 export default function CampgroundWhenToBook({ campground }: CampgroundWhenToBookProps) {
   const rule = campground.whenToBook
