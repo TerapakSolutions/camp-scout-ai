@@ -170,10 +170,10 @@
       "contentHash": "cd8084f6997f5b429ab8e645ee9676a6431c7a1597d295f4b426dea6b02798bc"
     },
     "sugar-pine-point": {
-      "sourceUrl": "https://www.parks.ca.gov/?page_id=504",
+      "sourceUrl": "https://www.parks.ca.gov/?page_id=510",
       "sourceName": "California State Parks",
-      "lastFetchedAt": "2026-06-25T17:52:20.897Z",
-      "contentHash": "2a1003ed2a27d14deb00ddd9624f1cad905a0be3248dfcd8e273994f85d925bc"
+      "lastFetchedAt": "2027-01-01T05:42:28.075Z",
+      "contentHash": "31ffb510191a7031154d2e8a3c6b1c52e3f70988988d2c7f7f36713cb69d505c"
     },
     "van-damme-sp": {
       "sourceUrl": "https://www.parks.ca.gov/?page_id=433",

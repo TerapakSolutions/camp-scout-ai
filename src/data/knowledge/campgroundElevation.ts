@@ -28,9 +28,9 @@ export interface CampgroundElevation {
   checkedOn: string
 }
 
-// Checked 2026-12-15. Not listed, with reasons, in the PR: 17 campgrounds whose official pages give
-// only a park range, a peak, a trail climb or nothing; and Sugar Pine Point, whose sourceUrl in
-// campgrounds.js opens the Tahoe SRA page (page_id=504), not Ed Z'berg Sugar Pine Point (510).
+// Checked 2026-12-15. Not listed: 18 campgrounds whose official pages give only a park range, a peak,
+// a trail climb or nothing. Sugar Pine Point is one: its own page (page_id=510, checked 2026-12-31)
+// gives no elevation.
 export const CAMPGROUND_ELEVATIONS: CampgroundElevation[] = [
   {
     campgroundId: 'silver-lake-west',
